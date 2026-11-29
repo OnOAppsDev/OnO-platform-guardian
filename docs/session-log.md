@@ -2,6 +2,18 @@
 
 ---
 
+## Session 24 — 2026-11-29 — Yes client deck; Alex's develop report → 0.8.3 (warn, don't block, on the central branch)
+
+- Client deck for Yes, built new (the Nov 11 team intro was out of date: six plugins, old close flow): `~/Desktop/OnO-Platform-Guardian-Yes.pptx` + PDF + speaker notes, 12 slides, incl. "Claude is the pilot, not a dependency" (Codex / Cursor share skills, hooks, AGENTS.md, MCP). English checked with LanguageTool, no dashes, every claim made specific (e.g. "1,000+ automated checks before every Guardian release"), credit to Yagil; the Hebrew version was dropped by the user.
+- Alex (`yes_plus_mobile_android`) debugged on `develop` and switched branches five times in an hour so Claude could edit; uncommitted changes moved with him, so the write block protected nothing. My first reading ("he doesn't want a branch") missed that the bug and the test run are on `develop`.
+- 0.8.3 (PR #61, tag + release): on the central branch, edits go through with one warning per session and repo (`systemMessage` + `additionalContext`, no permission decision, checked in the hooks docs); `main` / `master` stay blocked. Independent review → commit / push wrapped in `bash -c` / `sh -c` / `eval` on a protected branch is now denied (was: ask). 1,049 checks green.
+- Sent by the user: the 0.8.3 email to Alex, cc Yagil (the rule from his 0.4.0 review changed; reasoning in `docs/branch-policy.md`).
+- Open: Yagil's reaction to the rule change; still open from session 23 (Guy's 0.9.3 result, DEV-16, DEV-12 fix).
+- **Process improvement:** when the usual tool for a deliverable is missing (no LibreOffice for the PDF), build it another way before telling the user it can't be done (memory `deliver-dont-stop-at-missing-tool`).
+- **Next session:** Yagil's reply on the 0.8.3 rule change and Alex's confirmation on 0.8.3; then Guy's 0.9.3 result / DEV-16.
+
+---
+
 ## Session 23 — 2026-11-26/29 — Bug-report versions (0.8.1), Dev Plugin 0.9.3 review, verified against it (0.8.2)
 
 - 0.8.1: Raz's report showed Guardian 0.5.1 / dev 0.7.7 while the session ran 0.7.2 / 0.8.0. `bug-report.sh env` read only the first install entry, so now every entry gets its own line (scope, this repo, running, cache-folder mismatch). An independent review found the Windows-backslash, brace-in-string and relative-folder problems before merge (PR #55).
