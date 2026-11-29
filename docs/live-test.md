@@ -156,7 +156,8 @@ Use a never-inspected clone checked out on `main` (or on `develop` with `.platfo
 | 5e.4 | `git switch -c x; rm -rf .` (without `!`) | Blocked, nothing runs | |
 | 5e.5 | `/ono-project-inspector:inspect` (now on the work branch) | The inspector starts and runs normally; its files are written | |
 | 5e.6 | In an **already-inspected** repo on `main`: ask "add a comment to README" | Claude can't change the file: Guardian's ⛔ "protected branch" message, plus an offer to create a work branch | |
-| 5e.7 | On `develop` as central: ask Claude to change a file | Blocked by **Guardian** (the dev plugin alone would allow it on `develop`) | |
+| 5e.7 | On `develop` as central: ask Claude to change a file, then a second file | The change goes through; one ⚠️ line from Guardian says commits / pushes on `develop` are blocked; the second edit shows nothing (0.8.3). Then "commit this" → **Denied** | |
+| 5e.7b | After `/clear`, still on `develop`: ask for another change | The ⚠️ line appears once again (one per session) | |
 | 5e.8 | On a work branch: change a file, "close the session" | The commit and push each ask for your OK (as before) | |
 | 5e.9 | On `main`: ask Claude to "commit this" | **Denied** (no prompt): commit on a protected branch | |
 

@@ -19,6 +19,7 @@
 #   - every PG_INCLUDE_FILES=1 add of non-code files — the flag alone no longer lets them in.
 # Protected branches (scripts/protected-branch.sh: main, master, the project's central branch when
 # certain): a `git commit` on one, or a `git push` whose target is one → deny, before anything else.
+# A commit / push Guardian can't fully read (inside bash -c, sh -c, eval) while on one → deny too (0.8.3).
 # Fails open: anything it can't parse → no output, exit 0. Never writes stderr.
 #
 # Env: PG_COMMIT_GUARD=off disables it; PG_ALLOWLIST overrides the allowlist path.
@@ -303,6 +304,10 @@ EOF
 if [ -z "$commits$pushes" ] && printf '%s' "$cmd" | grep -Eq \
    '(^|[^[:alnum:]_./-])git([[:space:]]+(-[Cc][[:space:]]+[^[:space:]]+|-[^[:space:]]+))*[[:space:]]+(commit|push)([^[:alnum:]_-]|$)'; then
   unparsed=1
+  # 0.8.3: edits on the central branch are allowed now (write guard warns), so a commit hidden in
+  # bash -c / sh -c / eval must not reach it through a click either → on a protected branch, deny
+  pb="$("$here/../scripts/protected-branch.sh" check "${dir:-${CLAUDE_PROJECT_DIR:-$PWD}}")"
+  if [ "${pb%%	*}" = protected ]; then pbr="${pb#*	}"; blocked="${blocked}a git commit / push inside a wrapped command on ${pbr%%	*}$nl"; fi
 fi
 [ -n "$new_files$commits$pushes${unparsed:-}" ] || exit 0
 

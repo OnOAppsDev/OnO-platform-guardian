@@ -212,6 +212,13 @@ run "git push origin :develop";         expect "delete central → deny" deny "p
 run "git push -o ci.skip origin work";  expect "push option value isn't a refspec → ask" ask "Push work"
 run "git switch develop && git commit -m y"; expect "switch to central then commit → deny" deny "commit on develop"
 run "git checkout src/B.swift && git commit -m y"; expect "checkout of a file isn't a branch switch → ask" ask "Commit on work"
+# 0.8.3: a commit / push Guardian can't fully read, while on a protected branch → deny (was: ask)
+run 'bash -c "git commit -m x"';        expect "work branch: wrapped commit → ask" ask "can't fully read"
+git -C "$R" switch -q develop
+run 'bash -c "git commit -m x"';        expect "develop: bash -c commit → deny" deny "wrapped command on develop"
+run 'eval "git commit -m x"';           expect "develop: eval commit → deny" deny "wrapped command on develop"
+run 'sh -c "git push origin develop"';  expect "develop: sh -c push → deny" deny "wrapped command on develop"
+git -C "$R" switch -q work
 rm -f "$R/.platform-guardian.json"
 
 # bypass review: forms the parser used to miss

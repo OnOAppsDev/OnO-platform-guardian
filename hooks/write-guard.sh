@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # PreToolUse hook (Write | Edit | NotebookEdit | Skill | SlashCommand | Agent | Task): no file
-# writes on a protected branch, and Claude never starts the Ono Project Inspector there (it writes
+# writes on main / master; on the project's central branch (develop, …) file writes go through with
+# a warning, once per session and repo (0.8.3: a local debug loop — add logs, run, remove them —
+# needs no branch, and the commit guard already keeps those changes off the branch). Claude never
+# starts the Ono Project Inspector on a protected branch (it writes
 # files, partly through helper scripts no write hook sees — the inspect gate stops the employee's
 # typed command; this stops Claude starting it through a tool). Read-only inspect-status is fine.
 # Protected = main, master, and the project's central branch when it's certain
@@ -45,9 +48,9 @@ fields="$(printf '%s' "$payload" | awk '
     }
     return out
   }
-  END { printf "%s\n%s\n%s\n%s\n%s %s %s\n", val("tool_name"), val("file_path"), val("notebook_path"),
-          val("cwd"), val("skill"), val("command"), val("subagent_type") }')"
-{ IFS= read -r tool; IFS= read -r file; IFS= read -r nb; IFS= read -r cwd; IFS= read -r starts; } <<EOF
+  END { printf "%s\n%s\n%s\n%s\n%s %s %s\n%s\n", val("tool_name"), val("file_path"), val("notebook_path"),
+          val("cwd"), val("skill"), val("command"), val("subagent_type"), val("session_id") }')"
+{ IFS= read -r tool; IFS= read -r file; IFS= read -r nb; IFS= read -r cwd; IFS= read -r starts; IFS= read -r session; } <<EOF
 $fields
 EOF
 
@@ -126,6 +129,22 @@ while [ -n "$q" ]; do   # the qa/ folder next to the nearest matrix-qa.config.js
   q="$(dirname "$q")"
 done
 
-deny "[platform-guardian] Blocked: \`$branch\` is a protected branch — no file changes here (Ono rule; work goes into a PR).
-Tell the employee in one line, then offer to create a work branch: ask for a short name (follow the repo's naming, e.g. feature/…, bugfix/…) and, once they confirm, run \`git switch -c <name>\` — uncommitted changes move with it. Then redo this change. Never commit on \`$branch\`."
+case "$branch" in
+  [Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr])
+    deny "[platform-guardian] Blocked: \`$branch\` is a protected branch — no file changes here (Ono rule; work goes into a PR).
+Tell the employee in one line, then offer to create a work branch: ask for a short name (follow the repo's naming, e.g. feature/…, bugfix/…) and, once they confirm, run \`git switch -c <name>\` — uncommitted changes move with it. Then redo this change. Never commit on \`$branch\`." ;;
+esac
+
+# the central branch (develop, …): the edit goes through. Warn once per session and repo — the
+# employee may be debugging (temporary logs, a trial fix) and the commit guard denies commits here.
+# the marker name: the session id (safe characters only) + a checksum of the repo path, so a long
+# path can't pass the file-name limit and two repos never share one
+session="${session//[^A-Za-z0-9-]/}"
+mark="${PG_LOG_DIR:-$HOME/.claude/platform-guardian}/.state/warned-central-${session:-nosession}-$(printf '%s' "$top" | cksum | cut -d' ' -f1)"
+[ -f "$mark" ] && exit 0
+mkdir -p "${mark%/*}" && : >"$mark"
+printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' \
+  "$(json_esc "⚠️ [platform-guardian] You're editing on \`$branch\`, the central branch. Fine for a local test (logs, a trial fix); commits and pushes here are blocked — move to a work branch to keep the change.")" \
+  "$(json_esc "[platform-guardian] This edit is on \`$branch\`, the project's central branch. It is allowed as a local, uncommitted change (e.g. debug logs or a trial fix the employee asked for); a commit or push on \`$branch\` will be denied. Do what the employee asked. Don't repeat this warning. When they want to keep the change (or start a planned bug / feature flow), offer a work branch: \`git switch -c <name>\` — uncommitted changes move with it.")"
+find "${mark%/*}" -name 'warned-central-*' -mtime +7 -delete   # old sessions; rare path only
 exit 0
