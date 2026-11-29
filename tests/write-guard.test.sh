@@ -83,6 +83,13 @@ wg Write "$R/src/New.swift";            eq "develop, central certain → warn (0
 case "$OUT" in *'`develop`'*"blocked"*"work branch"*) ok ;; *) fail "warning names the branch, the commit block and the way out" "$OUT" ;; esac
 wg Edit "$R/a.txt";                     eq "develop: second edit, same session → none (warned once)" "$DEC" none
 PG_SESSION=s2 wg Edit "$R/a.txt";       eq "develop: a new session → warn again" "$DEC" warn
+R2="$WORK/app2"; git -c init.defaultBranch=develop init -q "$R2"; git -C "$R2" commit -q --allow-empty -m i; "$PB" remember "$R2" develop
+PG_SESSION=s2 wg Edit "$R2/b.txt" "$R2"; eq "develop: another repo, same session → its own warning" "$DEC" warn
+PG_SESSION= wg Edit "$R2/b.txt" "$R2";  eq "no session id → one shared marker per repo (warns once)" "$DEC" warn
+PG_SESSION= wg Edit "$R2/b.txt" "$R2";  eq "…and not again" "$DEC" none
+old="$PG_LOG_DIR/.state/warned-central-old-1"; : >"$old"; touch -t 202001010000 "$old"
+PG_SESSION=s9 wg Edit "$R2/b.txt" "$R2"
+[ -e "$old" ] && fail "a week-old warning marker is cleaned up" || ok
 wg Write "$R/build/out.txt";            eq "develop: git-ignored file → none" "$DEC" none
 "$PB" remember "$R" master
 git -C "$R" switch -q -c master 2>/dev/null || git -C "$R" switch -q master
@@ -171,7 +178,7 @@ for r in "$A" "$B"; do mkdir -p "$r"; git -c init.defaultBranch=develop init -q 
 # a big Write stays fast (the payload body is never walked)
 big="$(head -c 2000000 /dev/zero | tr '\0' x)"
 start=$(date +%s)
-OUT="$(jq -cn --arg p "$R/big.txt" --arg c "$big" --arg d "$R" '{tool_name:"Write",cwd:$d,tool_input:{file_path:$p,content:$c}}' | "$WG")"
+OUT="$( { printf '{"tool_name":"Write","cwd":"%s","tool_input":{"file_path":"%s","content":"' "$R" "$R/big.txt"; printf '%s' "$big"; printf '"}}'; } | "$WG")"
 [ $(( $(date +%s) - start )) -le 3 ] && ok || fail "speed: a 2 MB Write took >3s"
 
 # speed: runs before every file write — the common case is a work branch

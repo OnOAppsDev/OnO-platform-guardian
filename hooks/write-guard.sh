@@ -137,12 +137,14 @@ esac
 
 # the central branch (develop, …): the edit goes through. Warn once per session and repo — the
 # employee may be debugging (temporary logs, a trial fix) and the commit guard denies commits here.
-k="${top//_/__}"; k="${k// /+}"
-mark="${PG_LOG_DIR:-$HOME/.claude/platform-guardian}/.state/warned-central-${session:-none}${k//\//_}"
+# the marker name: the session id (safe characters only) + a checksum of the repo path, so a long
+# path can't pass the file-name limit and two repos never share one
+session="${session//[^A-Za-z0-9-]/}"
+mark="${PG_LOG_DIR:-$HOME/.claude/platform-guardian}/.state/warned-central-${session:-nosession}-$(printf '%s' "$top" | cksum | cut -d' ' -f1)"
 [ -f "$mark" ] && exit 0
 mkdir -p "${mark%/*}" && : >"$mark"
-find "${mark%/*}" -name 'warned-central-*' -mtime +7 -delete   # old sessions; rare path only
 printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' \
   "$(json_esc "⚠️ [platform-guardian] You're editing on \`$branch\`, the central branch. Fine for a local test (logs, a trial fix); commits and pushes here are blocked — move to a work branch to keep the change.")" \
   "$(json_esc "[platform-guardian] This edit is on \`$branch\`, the project's central branch. It is allowed as a local, uncommitted change (e.g. debug logs or a trial fix the employee asked for); a commit or push on \`$branch\` will be denied. Do what the employee asked. Don't repeat this warning. When they want to keep the change (or start a planned bug / feature flow), offer a work branch: \`git switch -c <name>\` — uncommitted changes move with it.")"
+find "${mark%/*}" -name 'warned-central-*' -mtime +7 -delete   # old sessions; rare path only
 exit 0

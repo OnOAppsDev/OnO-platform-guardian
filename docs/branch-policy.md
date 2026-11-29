@@ -7,7 +7,7 @@ Status: **implemented in Guardian 0.4.0** (proposed against 0.3.7) · checked ag
 I agree with the four problems (points 1–4; point 5 is the test list, covered below). I disagree with parts of how they are framed, and in three places the fix needs to go further than the email asks:
 
 1. **Branch before Inspector.** Don't open the gate to a conversation about branches. That would be enforcement by text alone, which is exactly what the email rules out. The gate itself should show the one command that creates the work branch and should refuse the Inspector until the work branch exists.
-2. **Protected branches.** Guardian gets its own write guard: it blocks `Write` / `Edit` / `NotebookEdit` on `main`, `master` and the project's central branch. `git commit` / `git push` on a protected branch changes from an "ask" prompt to **deny**.
+2. **Protected branches** (central-branch edits: superseded by 0.8.3, see below). Guardian gets its own write guard: it blocks `Write` / `Edit` / `NotebookEdit` on `main`, `master` and the project's central branch. `git commit` / `git push` on a protected branch changes from an "ask" prompt to **deny**.
 3. **Dependency.** Guardian stops relying on the dev plugin. Both guard `main`/`master` on purpose, as defense in depth. Neither one relies on the other.
 4. **Inspector on central.** The Inspector is blocked at the **command** level on a protected branch, for both a first inspection and a refresh, because its file-write guard alone can't stop it (see finding F1).
 
@@ -45,7 +45,7 @@ Plus one caveat for everyone: hooks on the developer's machine are guard rails, 
 | Inspector never starts on a protected branch | Guardian | inspect gate (typed commands) + write guard (Claude starting it through `Skill` / `Agent` / `SlashCommand`) | yes |
 | *(optional)* Inspector refuses to write on `main`/`master` by itself | Inspector | its own preflight (**needs Yagil, not proposed for now**) | n/a |
 | No file writes on `main` / `master` | dev plugin **and** Guardian | each has its own `PreToolUse` hook | yes, both, on purpose |
-| No file writes on the project central branch (`develop`, …) | Guardian | `PreToolUse` write guard. **Since 0.8.3: a one-time warning, not a block** (see below) | yes |
+| File writes on the project central branch (`develop`, …): one-time warning (0.8.3; was: blocked) | Guardian | `PreToolUse` write guard | yes |
 | No commit / push on a protected branch | Guardian | commit guard: **deny** | yes |
 | Commit / push needs the employee's OK | Guardian | commit guard: ask (as today) | yes |
 | Secrets never committed | dev plugin + Guardian | each its own | yes |
@@ -119,6 +119,7 @@ Bug report 2026-11-29 (`yes_plus_mobile_android`): a developer debugging on `dev
 - `main` / `master`: still blocked (and the dev plugin blocks them too).
 - The central branch: the edit goes through. The first edit in a session per repo gets a `systemMessage` for the employee and `additionalContext` for Claude: a local test is fine, commits here are blocked, a work branch keeps the change.
 - Unchanged: commit / push deny on every protected branch, the Inspector never starts on one, and the router still starts planned flows (bug, feature, QA, inspection) on a work branch.
+- Hardened with it: a commit or push the commit guard can't fully read (inside `bash -c`, `sh -c`, `eval`) used to be a permission prompt; on a protected branch it is now denied, so the edits allowed here can't reach the branch through a click. A deliberately disguised command (`G=git; $G commit`) still isn't seen, so server-side branch protection stays the real guarantee.
 
 ## What only the server can guarantee
 
