@@ -2,6 +2,18 @@
 
 ---
 
+## Session 23 — 2026-11-26/29 — Bug-report versions (0.8.1), Dev Plugin 0.9.3 review, verified against it (0.8.2)
+
+- 0.8.1: Raz's report showed Guardian 0.5.1 / dev 0.7.7 while the session ran 0.7.2 / 0.8.0. `bug-report.sh env` read only the first install entry, so now every entry gets its own line (scope, this repo, running, cache-folder mismatch). An independent review found the Windows-backslash, brace-in-string and relative-folder problems before merge (PR #55).
+- Guy on dev 0.9.2: yestv_aos still asked the platform question. The causes were a stale CLAUDE.md fingerprint (fixed by `/inspect-sync`) and `build.gradle:153`'s AAB rename. Raz's "approve in chat" is by design; Yagil plans DEV-16 (bug-flow approval extended to features, 0.9.4) instead of my `/approve`.
+- Dev 0.9.3 (PR #68 @ `a25dd9a`), independent review by two agents: DEV-08/09/12/15 verified against 0.9.2. One regression: `.env` anywhere in the path blocks `app.environment.ts` (exit 2). Yagil merged it before my verdict reached him, so it's in 0.9.3.
+- 0.8.2: `routes.json` verified against 0.9.3 (check-routes --strict 0/0). The bug flow's own approval (`/analyze-bug` step 9 → `work-approval.ts`) is the named exception to "never flip status" (PR #58). Marketplace PR #6 merged; marketplace PRs for Guardian's entry are now mine to merge.
+- Open (Yagil, email 2026-11-29): DEV-12 fix, DEV-15 confirmed in Guy's repo, the cause of the stale fingerprint, the DEV-16 policy, the 0.9.4 list, and Owners applying the managed settings (Raz was several versions behind).
+- **Process improvement:** before finalizing a review verdict on another plugin's PR, re-check its state (`gh pr view --json state,headRefOid`); memory `recheck-pr-state-before-verdict`.
+- **Next session:** Guy's 0.9.3 result in yestv_aos → forward to Yagil; then Yagil's DEV-16 policy reply → Guardian's "your step" lines.
+
+---
+
 ## Session 22 — 2026-11-25/26 — Three releases: CRLF hook fix (0.7.5), inspector freshness (0.7.6), developer setup without QA (0.8.0)
 
 - 0.7.5: Ekaterina confirmed CRLF in every hook of dev 0.9.0 + QA 0.11.0 (guards blocked nothing) → `scripts/hook-eol.sh` fixes installed copies at session start (cache only, atomic rename). Dev 0.9.1 then shipped `.gitattributes` (verified LF).
