@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.8.3] — 2026-11-29
+
+**On the central branch (`develop`), file edits get a one-time warning instead of a block.** `main` / `master` stay blocked.
+
+- **Bug report (2026-11-29, `yes_plus_mobile_android`):** debugging a bug on `develop` (add debug logs, run the app, try a fix, remove the logs, nothing to commit), every edit Claude made was blocked. The developer switched to another branch so Claude could edit, then back to `develop` to run the app, five times in an hour. The uncommitted changes moved with each switch, so the block protected nothing and only added friction.
+- **Now:** on the project's central branch the edit goes through. The first edit in a session (per repo) shows the employee one line ("fine for a local test; commits and pushes here are blocked; move to a work branch to keep the change") and tells Claude the same, so it does what was asked and offers a work branch when the change should be kept. No permission decision is returned, so the normal permission flow is unchanged.
+- **Unchanged:** file edits on `main` / `master` are blocked (also when the central branch is `master`); commits and pushes on every protected branch are denied; Claude never starts the Project Inspector on a protected branch; the router still starts planned flows (bug, feature, QA, inspection) on a work branch. `docs/branch-policy.md` has the reasoning.
+- Tests: `write-guard.test.sh` (+7: warning on `develop` with its wording, once per session, again in a new session, git-ignored file, central `master` still blocked, Inspector still blocked on `develop`).
+
 ## [0.8.2] — 2026-11-29
 
 **Verified against Dev Plugin 0.9.3; the bug flow's own approval is no longer read as forbidden.**

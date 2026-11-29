@@ -29,16 +29,18 @@ fresh() {
   git -C "$R" add -A; git -C "$R" commit -qm init
   "$PB" forget "$R"
 }
-# wg TOOL PATH [CWD] → DEC (deny | none | invalid | stderr)
+# wg TOOL PATH [CWD] → DEC (deny | warn | none | invalid | stderr); PG_SESSION sets session_id
 wg() {
   local key=file_path payload
   [ "$1" = NotebookEdit ] && key=notebook_path
   payload="$(jq -cn --arg t "$1" --arg p "$2" --arg d "${3:-$R}" --arg k "$key" \
-    '{hook_event_name:"PreToolUse", tool_name:$t, cwd:$d, tool_input:({($k):$p, content:"x"})}')"
+    --arg s "${PG_SESSION:-s1}" '{hook_event_name:"PreToolUse", session_id:$s, tool_name:$t, cwd:$d, tool_input:({($k):$p, content:"x"})}')"
   OUT="$(printf '%s' "$payload" | "$WG" 2>"$WORK/err")"
   if [ -s "$WORK/err" ]; then DEC=stderr
   elif [ -z "$OUT" ]; then DEC=none
   elif printf '%s' "$OUT" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null 2>&1; then DEC=deny
+  elif printf '%s' "$OUT" | jq -e '(.hookSpecificOutput | has("permissionDecision") | not) and (.systemMessage | length > 0)
+        and (.hookSpecificOutput.additionalContext | length > 0)' >/dev/null 2>&1; then DEC=warn
   else DEC=invalid; fi
 }
 check() { "$PB" check "$R" | cut -f1; }
@@ -77,7 +79,17 @@ wg Write "$R/src/New.swift";            eq "work branch → none" "$DEC" none
 git -C "$R" switch -q -c develop
 wg Write "$R/src/New.swift";            eq "develop, central unknown → none" "$DEC" none
 "$PB" remember "$R" develop
-wg Write "$R/src/New.swift";            eq "develop, central certain → deny" "$DEC" deny
+wg Write "$R/src/New.swift";            eq "develop, central certain → warn (0.8.3: a local test is fine)" "$DEC" warn
+case "$OUT" in *'`develop`'*"blocked"*"work branch"*) ok ;; *) fail "warning names the branch, the commit block and the way out" "$OUT" ;; esac
+wg Edit "$R/a.txt";                     eq "develop: second edit, same session → none (warned once)" "$DEC" none
+PG_SESSION=s2 wg Edit "$R/a.txt";       eq "develop: a new session → warn again" "$DEC" warn
+wg Write "$R/build/out.txt";            eq "develop: git-ignored file → none" "$DEC" none
+"$PB" remember "$R" master
+git -C "$R" switch -q -c master 2>/dev/null || git -C "$R" switch -q master
+PG_SESSION=s3 wg Write "$R/src/New.swift"; eq "central is master → still deny (main/master never warn-only)" "$DEC" deny
+git -C "$R" switch -q develop; "$PB" remember "$R" develop
+st0() { OUT="$(jq -cn --arg d "$R" '{tool_name:"Skill", cwd:$d, tool_input:{skill:"ono-project-inspector:inspect"}}' | "$WG")"; [ -n "$OUT" ] && echo deny || echo none; }
+eq "develop: Claude starting the inspector → still deny" "$(st0)" deny
 # the repo of the FILE decides, not the session folder
 O="$WORK/other"; git -c init.defaultBranch=main init -q "$O"; git -C "$O" commit -q --allow-empty -m i
 git -C "$R" switch -q feature/x

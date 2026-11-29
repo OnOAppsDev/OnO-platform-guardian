@@ -45,7 +45,7 @@ Plus one caveat for everyone: hooks on the developer's machine are guard rails, 
 | Inspector never starts on a protected branch | Guardian | inspect gate (typed commands) + write guard (Claude starting it through `Skill` / `Agent` / `SlashCommand`) | yes |
 | *(optional)* Inspector refuses to write on `main`/`master` by itself | Inspector | its own preflight (**needs Yagil, not proposed for now**) | n/a |
 | No file writes on `main` / `master` | dev plugin **and** Guardian | each has its own `PreToolUse` hook | yes, both, on purpose |
-| No file writes on the project central branch (`develop`, …) | Guardian | `PreToolUse` write guard | yes |
+| No file writes on the project central branch (`develop`, …) | Guardian | `PreToolUse` write guard. **Since 0.8.3: a one-time warning, not a block** (see below) | yes |
 | No commit / push on a protected branch | Guardian | commit guard: **deny** | yes |
 | Commit / push needs the employee's OK | Guardian | commit guard: ask (as today) | yes |
 | Secrets never committed | dev plugin + Guardian | each its own | yes |
@@ -111,6 +111,14 @@ Live (with a tester, real Claude Code): scenarios 1, 4b, 8 and 9 end to end, plu
 - **Bypass review:** 7 confirmed bypasses, all fixed + tested — push through `heads/main`, `--all` / `--mirror`, subshells / `if` / `env` / line breaks, `checkout -`, `Main` vs `main` on macOS, `--repo=`; and in the gate, a branch command with a second line or a free-text start point. 2 false positives fixed: a brand-new project, `~/.claude` inside a home-folder repo. Out of scope (deliberate attacker): a symlink to a tracked file.
 - **Correctness / portability review:** all suites green on macOS bash 3.2; mawk-safe by reading. Fixed: `checkout <branch> -- <file>` taken as a branch switch, `--create=X`, settings precedence for a disabled Inspector (user → project → local), reftable repos, a cache-file collision, a slow walk over big Write payloads.
 - **Integration review:** fixed: Claude starting the Inspector through a tool, the QA plugins' own repos. Declined, with reason: a `.platform-guardian.json` opt-out for the write guard. The request is to enforce central-branch protection, and a team that truly works on `develop` can say so to Tom / Yagil first. Accepted as known limits: the central-branch cache refreshes on startup / `/clear` (not on resume), and writes through scripts (`Bash`) aren't seen, as stated above.
+
+## 0.8.3: warn, don't block, on the central branch
+
+Bug report 2026-11-29 (`yes_plus_mobile_android`): a developer debugging on `develop` (add logs → run → remove them, nothing to commit) switched to another branch five times in an hour, only so Claude could edit, and switched back each time to run the app. The uncommitted changes travelled with every switch, so the block protected nothing: they sat in `develop`'s working tree either way. What keeps them off `develop` is the commit guard (commit / push deny) and server-side protection, and both stay.
+
+- `main` / `master`: still blocked (and the dev plugin blocks them too).
+- The central branch: the edit goes through. The first edit in a session per repo gets a `systemMessage` for the employee and `additionalContext` for Claude: a local test is fine, commits here are blocked, a work branch keeps the change.
+- Unchanged: commit / push deny on every protected branch, the Inspector never starts on one, and the router still starts planned flows (bug, feature, QA, inspection) on a work branch.
 
 ## What only the server can guarantee
 
