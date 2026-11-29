@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.2] — 2026-11-29
+
+**Verified against Dev Plugin 0.9.3; the bug flow's own approval is no longer read as forbidden.**
+
+- **`routes.json` verified against `ono-mobile-dev-plugin` 0.9.3** (independent review of PR #68 at `a25dd9a`): no command, skill, agent, hook registration or document format that Guardian reads changed (the contracts only moved their version strings). check-routes: 0 errors.
+- **The bug flow's approval goes through.** Guardian's rule "never flip a planning document's status, even when the employee asks" could be read as forbidding `/analyze-bug`'s own step 9 ("Approve — as: ‹name›" → `work-approval.ts approve`, which records who approved and binds it to the plan's content). The router and `routes.json` now name it as the one exception: on the employee's explicit answer, run the helper the command names; never write `status` / `approved_*` by hand. Feature-flow documents are unchanged (manual edit) until the dev plugin extends this approval to them (DEV-16, planned for 0.9.4).
+
 ## [0.8.1] — 2026-11-26
 
 **Bug reports show the plugin versions that are really installed.**

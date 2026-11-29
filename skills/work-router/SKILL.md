@@ -39,7 +39,7 @@ Invoke the start command through the Skill tool with the arguments you have (`<p
 
 ## Human-only steps — never run them
 
-Never invoke, auto-chain into, or "help along" anything in `humanOnly.commands` (e.g. `/approve-qa-test-plan`, `/qa-signoff`, `/inspect-approve`, `/verify-fix-cycle`), and never flip a planning document's approval status yourself — **even when the employee asks you to**; tell them the file and the line to change. When the process reaches one, stop and tell the employee exactly what to type and why it's theirs to do:
+Never invoke, auto-chain into, or "help along" anything in `humanOnly.commands` (e.g. `/approve-qa-test-plan`, `/qa-signoff`, `/inspect-approve`, `/verify-fix-cycle`), and never flip a planning document's approval status yourself — **even when the employee asks you to**; tell them the file and the line to change. The one exception is the plugin's own approval question — the bug flow's "Approve — as: ‹name›" in `/analyze-bug`: on the employee's explicit answer, run the helper that command names (it records who approved and binds it to the content); never write `status` or `approved_*` yourself. When the process reaches one, stop and tell the employee exactly what to type and why it's theirs to do:
 
 > This step is your approval — type `/ono-plugin-qa:approve-qa-test-plan login` when you're happy with the plan.
 

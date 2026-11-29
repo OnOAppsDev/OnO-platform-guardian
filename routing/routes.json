@@ -2,7 +2,7 @@
   "schema": 1,
   "verifiedAt": "2026-11-26",
   "verifiedAgainst": {
-    "ono-mobile-dev-plugin": "0.9.2",
+    "ono-mobile-dev-plugin": "0.9.3",
     "ono-plugin-qa": "0.11.0",
     "ono-project-inspector": "0.14.0"
   },
@@ -45,7 +45,7 @@
         "why": "running it IS the approval"
       }
     ],
-    "approvalEdits": "Flipping a planning document's status (proposed→approved, draft→approved, draft→ready-for-qa) is the employee's decision — never edit it on their behalf, even when they ask you to; tell them the file and line to change."
+    "approvalEdits": "Flipping a planning document's status (proposed→approved, draft→approved, draft→ready-for-qa) is the employee's decision — never edit it on their behalf, even when they ask you to; tell them the file and line to change. The one exception is the plugin's own approval question (the bug flow's step 9 in /analyze-bug, \"Approve — as: <name>\"): on the employee's explicit answer with their name, run the helper that command names (work-approval.ts approve) — never write status or approved_* yourself. \"Continue\" / \"yes\" to a Continue? offer is never an approval."
   },
   "intents": [
     {
