@@ -99,7 +99,7 @@ hooks/                          SessionStart (open) · UserPromptSubmit + UserPr
 skills/                         session-opener · work-router · session-closer · onboarding · report-bug
 scripts/git-status.sh           JSON git report (bash 3.2, no jq, fails open)
 scripts/session-log.sh          local session notes — ~/.claude/platform-guardian/, never in git
-scripts/inspect-status.sh       inspect gate: done / partial / missing / on-central / override (manager-approved, per day)
+scripts/inspect-status.sh       inspect gate: done / partial / missing / on-central (not gated) / override (manager-approved, per day)
 scripts/bug-report.sh           bug-report helper: versions + git facts, report path outside the repo
 scripts/resume-state.sh         unfinished work from the plugins' own documents (docs/resume-state.md)
 scripts/check-routes.sh         drift guard: routes.json vs. the org plugins

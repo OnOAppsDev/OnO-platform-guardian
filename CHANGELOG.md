@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.4] — 2026-12-02
+
+**An older branch or commit of an inspected project is no longer blocked.** Looking at or testing old code needs no inspection and no manager approval.
+
+- **Bug report (2026-11-30, Alex, `yes_plus_mobile_android`):** to check whether a player bug (black screen on rotate) already existed in an older version, the developer checked out a commit from Oct 26 (detached, 85 behind `develop`). `develop` already has the project inspection, but that commit predates it, so the inspect gate blocked every message, including "report a bug". The only way on was the manager-approval sentence, typed with no manager involved.
+- **Now:** `on-central` (the central branch has the inspection, this branch or commit doesn't) is not gated. Session start tells Claude, and the opener shows one ℹ️ line: the project knowledge isn't in this checkout, fine for looking and testing; to change code you want to keep, work on a branch that's up to date with the central branch. No question, no merge or switch on Claude's own.
+- **Unchanged:** a project that was never inspected, or whose inspection isn't finished, is still blocked until `/ono-project-inspector:inspect` or the manager-approval sentence; the inspector still never runs on a protected branch; edits on `main` / `master` and commits / pushes on protected branches are still blocked.
+- **Detached HEAD behind the central branch:** the opener shows one ℹ️ line ("an older commit — fine for looking and testing; to change code I'll create a branch from the up-to-date `develop`") instead of the ⚠️🚨 "behind" alarm with merge / rebase options, which made no sense on a commit checked out on purpose.
+- **"Older" is checked, not assumed:** `on-central` now needs the central branch's inspection to be complete (all stage files, not just `AUDIT.md` + `overview.md`) and this checkout not to contain the commit that added `AUDIT.md` there. A branch made after the inspection that deleted or moved the files is `missing` and stays blocked (merging it would delete the team's inspection).
+- **Trade-off, chosen knowingly:** a long-lived feature branch forked before the inspection now works without the project knowledge, with only the ℹ️ line (before, the banner forced a merge). Its PR brings it up to date anyway, and the opener still shows the ⚠️🚨 "behind" warning for a branch.
+- The gate's `git merge <central ref>` exception is gone with the block it existed for.
+- Tests: `inspect-gate.test.sh` +12 (on-central: messages, "report a bug", Ono commands and the inspector on the old work branch allowed; detached old commit allowed, no override recorded; inspector still blocked on the central branch and on an old `master`; a branch that deleted the inspection → missing + blocked; a partial central inspection → not on-central). Both new guards mutation-checked. Independent review before merge.
+- Docs: DEV-16 (feature-flow chat approval) moved to dev plugin 0.9.5. Dev plugin 0.9.4 (PR #69) changes nothing Guardian reads (check-routes 0 errors at `aa195c8`).
+
 ## [0.8.3] — 2026-11-29
 
 **On the central branch (`develop`), file edits get a one-time warning instead of a block.** `main` / `master` stay blocked.
@@ -15,7 +29,7 @@
 **Verified against Dev Plugin 0.9.3; the bug flow's own approval is no longer read as forbidden.**
 
 - **`routes.json` verified against `ono-mobile-dev-plugin` 0.9.3** (independent review of PR #68 at `a25dd9a`): no command, skill, agent, hook registration or document format that Guardian reads changed (the contracts only moved their version strings). check-routes: 0 errors.
-- **The bug flow's approval goes through.** Guardian's rule "never flip a planning document's status, even when the employee asks" could be read as forbidding `/analyze-bug`'s own step 9 ("Approve — as: ‹name›" → `work-approval.ts approve`, which records who approved and binds it to the plan's content). The router and `routes.json` now name it as the one exception: on the employee's explicit answer, run the helper the command names; never write `status` / `approved_*` by hand. Feature-flow documents are unchanged (manual edit) until the dev plugin extends this approval to them (DEV-16, planned for 0.9.4).
+- **The bug flow's approval goes through.** Guardian's rule "never flip a planning document's status, even when the employee asks" could be read as forbidding `/analyze-bug`'s own step 9 ("Approve — as: ‹name›" → `work-approval.ts approve`, which records who approved and binds it to the plan's content). The router and `routes.json` now name it as the one exception: on the employee's explicit answer, run the helper the command names; never write `status` / `approved_*` by hand. Feature-flow documents are unchanged (manual edit) until the dev plugin extends this approval to them (DEV-16, planned for 0.9.4; moved to 0.9.5).
 
 ## [0.8.1] — 2026-11-26
 

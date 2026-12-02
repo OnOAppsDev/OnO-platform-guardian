@@ -151,8 +151,11 @@ cref="$(printf '%s' "$report" | sed -n 's/.*"central":{[^}]*"ref":"\([^"]*\)".*/
 inspect="$("$scripts/inspect-status.sh" check "$dir" "$cref" 2>/dev/null)"
 insp_needed=""
 case "${inspect%%	*}" in
-  missing|partial|on-central)
-    [ "${inspect%%	*}" = on-central ] || insp_needed=1
+  on-central)
+    printf '\nINSPECT: on-central — %s has the project inspection, but this checkout is older and has no project inspection. Not a block — follow session-opener step 0b (the on-central line).\n' \
+      "${inspect#*	}" ;;
+  missing|partial)
+    insp_needed=1
     newer=""; in_budget "inspection on other branches" && newer="$("$scripts/inspect-status.sh" elsewhere "$dir" 2>/dev/null)"
     [ -n "$newer" ] && printf '\nINSPECT: FYI — a complete inspection exists on %s (never merged into this branch).\n' "$newer"
     d="${inspect#*	}"

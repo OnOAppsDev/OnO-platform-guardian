@@ -241,15 +241,37 @@ gate UserPromptSubmit "hi" p5;                      eq "main, inspected (older m
 gate UserPromptExpansion "/ono-project-inspector:inspect" p5; eq "main, inspected: refresh blocked" "$DEC" block
 git -C "$R" switch -q -c chore/refresh
 gate UserPromptExpansion "/ono-project-inspector:inspect" p5; eq "work branch, inspected: refresh allowed" "$DEC" none
-# on-central: the banner's own `git merge <central ref>` is let through, nothing else
+# on-central (the central branch is inspected, this older checkout isn't) → never gated
 fresh; git -C "$R" switch -q -c feature/old; git -C "$R" switch -q develop
 inspect_files; git -C "$R" add -A; git -C "$R" commit -qm inspect
 git clone -q --bare "$R" "$WORK/origin.git"; git -C "$R" remote add origin "$WORK/origin.git"; git -C "$R" fetch -q origin
 git -C "$R" remote set-head origin develop >/dev/null 2>&1; git -C "$R" switch -q feature/old; rm -rf "$PG_LOG_DIR"
-gate UserPromptSubmit "hi" oc1;                    eq "on-central: blocked" "$DEC" block
-gate UserPromptSubmit "! git merge origin/develop" oc1; eq "on-central: the banner's exact merge → allowed" "$DEC" context
-gate UserPromptSubmit "git merge origin/develop && rm -rf ." oc1; eq "on-central: merge + more → blocked" "$DEC" block
-gate UserPromptSubmit "git merge origin/feature/old" oc1; eq "on-central: merge of another branch → blocked" "$DEC" block
+eq "older branch: status is on-central" "$(status)" on-central
+gate UserPromptSubmit "hi" oc1;                     eq "on-central: messages allowed" "$DEC" none
+gate UserPromptSubmit "report a bug, I went to an old branch on purpose" oc1; eq "on-central: report a bug allowed" "$DEC" none
+gate UserPromptExpansion "/ono-mobile-dev-plugin:analyze-bug YEA-1" oc1; eq "on-central: Ono commands allowed" "$DEC" none
+gate UserPromptExpansion "/ono-project-inspector:inspect" oc1; eq "on-central, work branch: inspector allowed" "$DEC" none
+git -C "$R" switch -q --detach "$(git -C "$R" rev-parse feature/old)"; rm -rf "$PG_LOG_DIR"
+eq "old detached commit: status is on-central" "$(status)" on-central
+gate UserPromptSubmit "is the black screen already here?" oc2; eq "on-central, detached HEAD: messages allowed" "$DEC" none
+[ ! -e "$PG_LOG_DIR" ] || [ -z "$(find "$PG_LOG_DIR" -name inspect-override 2>/dev/null)" ] && ok || fail "on-central: no override recorded"
+git -C "$R" switch -q develop; printf '{"centralBranch": "develop"}\n' >"$R/.platform-guardian.json"
+gate UserPromptExpansion "/ono-project-inspector:inspect" oc3; eq "central branch itself: inspector still blocked" "$DEC" block
+# on-central + a protected branch: an old `master` (central develop) still never runs the inspector
+git -C "$R" switch -q -c master feature/old
+gate UserPromptExpansion "/ono-project-inspector:inspect" oc4; eq "old master (protected), on-central: inspector blocked" "$DEC" block
+gate UserPromptSubmit "hi" oc4;                     eq "old master, on-central: messages allowed" "$DEC" none
+# a branch made after the inspection that deleted the files isn't "older" → missing, gated
+git -C "$R" switch -q -c feature/deleted develop; git -C "$R" rm -rq AUDIT.md CLAUDE.md docs; git -C "$R" commit -qm drop
+git -C "$R" push -q origin develop 2>/dev/null; git -C "$R" fetch -q origin
+eq "branch that deleted the inspection: missing" "$(status)" missing
+gate UserPromptSubmit "hi" oc5;                     eq "branch that deleted the inspection: blocked" "$DEC" block
+# central with only part of the inspection → not on-central
+git -C "$R" switch -q feature/old; git -C "$R" switch -q -c partial-central develop
+git -C "$R" rm -q docs/project/patterns.md; git -C "$R" commit -qm partial
+eq "central with a partial inspection: not on-central" "$("$ST" check "$R" "$(git -C "$R" rev-parse partial-central)" | cut -f1)" partial
+git -C "$R" switch -q feature/old
+eq "older branch vs. a partial central: missing" "$("$ST" check "$R" partial-central | cut -f1)" missing
 
 # the inspector missing / turned off → the banner says how to get it, and the gate stays shut
 fresh; git -C "$R" switch -q -c feature/x; rm -rf "$PG_LOG_DIR"
