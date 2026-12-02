@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.5] — 2026-12-02
+
+**Verified against Dev Plugin 0.9.4.**
+
+- `routes.json` verified against `ono-mobile-dev-plugin` 0.9.4 (PR #69, merged as `e2c07a9`, identical to the independently reviewed `aa195c8`): no command, skill, agent, hook registration, `feature-flow.ts` / `work-approval.ts` / `pr-readiness.ts` output or document format that Guardian reads changed — only version stamps. check-routes `--strict`: 0 errors, 0 drift.
+- What 0.9.4 fixes for employees: the `.env`-anywhere-in-the-path false block from 0.9.3 (DEV-12, e.g. `src/environments/app.environment.ts`), consistent Unicode file-name handling in the code-edit approval prompt (DEV-17), and full-history regression checks in its CI (DEV-18).
+- Not in 0.9.4 (Yagil, separate releases): the platform question after routine `build.gradle` / `.gitignore` / `.platform-guardian.json` changes (Guy's yestv_aos run), and DEV-16 chat approval in the feature flow (0.9.5, contract being agreed with Guardian first).
+
 ## [0.8.4] — 2026-12-02
 
 **An older branch or commit of an inspected project is no longer blocked.** Looking at or testing old code needs no inspection and no manager approval.
