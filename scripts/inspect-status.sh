@@ -262,11 +262,17 @@ if [ -f "$override_file" ] && tail -n 1 "$override_file" | grep -q "^$today	"; t
 
 if inspector_audit; then out partial "${missing# }"; fi
 
-# never inspected on this branch — does the central branch already have it?
+# never inspected on this branch — does the central branch already have it? on-central means
+# "this checkout is older than the team's (complete) inspection": a branch that already contains
+# the commit that added AUDIT.md on the central branch and lost the files isn't older → missing.
 ref="${3:-}"
 [ -n "$ref" ] || ref="$(PG_NO_FETCH=1 "$here/git-status.sh" "$top" 2>/dev/null | sed -n 's/.*"central":{[^}]*"ref":"\([^"]*\)".*/\1/p')"
-if [ -n "$ref" ] && git -C "$top" cat-file -e "$ref:${pp}AUDIT.md" 2>/dev/null &&
-   git -C "$top" cat-file -e "$ref:${pp}docs/project/overview.md" 2>/dev/null; then
-  out on-central "$ref"
+if [ -n "$ref" ] && git -C "$top" cat-file -e "$ref:${pp}AUDIT.md" 2>/dev/null; then
+  complete=1
+  for f in $STAGE_ARTIFACTS; do git -C "$top" cat-file -e "$ref:$pp$f" 2>/dev/null || { complete=""; break; }; done
+  added="$(git -C "$top" log --diff-filter=A --format=%H -1 "$ref" -- "${pp}AUDIT.md" 2>/dev/null)"
+  if [ -n "$complete" ] && ! { [ -n "$added" ] && git -C "$top" merge-base --is-ancestor "$added" HEAD 2>/dev/null; }; then
+    out on-central "$ref"
+  fi
 fi
 out missing

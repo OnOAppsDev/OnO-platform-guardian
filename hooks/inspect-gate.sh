@@ -7,6 +7,7 @@
 #     session, every following message (answering the inspector's questions);
 #   - the manager-approval sentence (exact, Hebrew or English) → today's override for this repo;
 #   - built-in commands (/clear, /plugin, /exit, …) and Guardian's own (/platform-guardian:…);
+#   - a branch or commit older than an inspected central branch (on-central) — never gated;
 #   - creating a work branch: exactly `git switch -c <name> [<start>]` / `git checkout -b …`
 #     (with or without a leading `!`), one command, <name> not a protected branch.
 # Protected branch (scripts/protected-branch.sh — main, master, the central branch when certain):
@@ -89,7 +90,10 @@ Any branch name works. The inspection then goes into a PR, so the whole team get
 
 status_line="$("$scripts/inspect-status.sh" check "$dir" 2>/dev/null)"
 status="${status_line%%	*}"; detail="${status_line#*	}"
-case "$status" in missing|partial|on-central) ;; *) exit 0 ;; esac
+# on-central (the central branch is inspected, this older checkout isn't) is never blocked: the
+# team's inspection exists, and looking at or testing old code needs no inspection or approval.
+# Session start shows one ℹ️ line instead.
+case "$status" in missing|partial) ;; *) exit 0 ;; esac
 
 state="${PG_LOG_DIR:-$HOME/.claude/platform-guardian}/.state"
 flag="$state/inspecting-${session:-none}"
@@ -128,11 +132,6 @@ else
   done
 fi
 
-# on-central: the banner's own fix — exactly `git merge <central ref>` — is let through too
-if [ "$status" = on-central ] && [ "$bc" = "git merge $detail" ]; then
-  context "[platform-guardian] UPDATE BRANCH — the employee asked for exactly: \`$bc\` (the central branch already has the project inspection). If it already ran (they used !), run nothing; otherwise run exactly that one command and nothing else. If it hits conflicts, stop and walk them through it. Then tell them in one line that the inspection is now on their branch and they can start working."
-fi
-
 # commands
 case "$trimmed" in
   /ono-project-inspector:*|/inspect|/inspect\ *|/inspect-*)
@@ -163,8 +162,6 @@ case "$status" in
               fix="👉 Run the inspection now:  /ono-project-inspector:inspect" ;;
   partial)    why="The inspection of this project was started but not finished (missing: $detail)."
               fix="👉 Finish it:  /ono-project-inspector:inspect  → Continue" ;;
-  on-central) why="${detail#origin/} already has the inspection, but your branch is older and doesn't."
-              fix="👉 Update your branch, then start again:  ! git merge $detail" ;;
 esac
 case "$inspector" in
   missing)  fix="👉 First install the inspector:  /plugin install ono-project-inspector@ono-plugin-marketplace  → then /reload-plugins
@@ -175,7 +172,7 @@ esac
 # the inspector stops at its runtime check before doing anything — say so before they try.
 # 0.12.0+ runs on Node.js: its own preflight decides. Older ones run on Bun: without Bun the fix is
 # updating the inspector, never installing Bun. Not installed / turned off → no runtime line.
-if [ "$status" != on-central ] && [ -z "$inspector" ] && rt="$("$scripts/ono-plugin.sh" inspector-runtime 2>/dev/null)"; then
+if [ -z "$inspector" ] && rt="$("$scripts/ono-plugin.sh" inspector-runtime 2>/dev/null)"; then
   case "${PG_OS:-$(uname -s 2>/dev/null)}" in
     windows|MINGW*|MSYS*|CYGWIN*|Windows_NT)
       nodefix='in PowerShell (not here):  winget install OpenJS.NodeJS.LTS   (or the installer from nodejs.org)' ;;
@@ -204,7 +201,7 @@ $fix" ;;
   esac
 fi
 # the inspector writes files → a work branch first (it's blocked on a protected branch)
-if [ -n "$on_protected" ] && [ "$status" != on-central ]; then
+if [ -n "$on_protected" ]; then
   fix="You're on \`$branch\`, a protected branch — the inspection is done on a work branch and reaches the team through a PR.
 👉 1. Create a work branch (type this, with the !):   ! git switch -c chore/project-inspection
 👉 2. Then:

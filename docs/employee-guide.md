@@ -27,7 +27,7 @@ Every Ono project goes through the **Project Inspector** once, before any work. 
 
 - On `main` / `master` / your project's main branch? The inspector writes files, so it runs on a **work branch**. First type `! git switch -c chore/project-inspection` (any name works; the `!` runs it directly), then run the inspector.
 - 👉 Run it: `/ono-project-inspector:inspect` — follow its steps. The results (`AUDIT.md`, `CLAUDE.md`, `docs/project/…`) go into your next PR, so the whole team gets them.
-- Already done on `develop` but your branch is older? Update your branch from `develop` (the banner shows the command).
+- Already done on `develop` but your branch or commit is older? Not blocked — fine for looking and testing. To change code you want to keep, work on a branch that's up to date with `develop`.
 - **Only if your manager approved** working without it for now, type exactly: `I have manager approval to work without inspect` (or in Hebrew: `יש לי אישור מנהל לעבוד בלי inspect`). That opens the project **for today only** — tomorrow it asks again.
 
 ## Every day
