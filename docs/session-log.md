@@ -2,6 +2,18 @@
 
 ---
 
+## Session 25 — 2026-12-02 — Alex's old-commit block → 0.8.4; Dev Plugin 0.9.4 approved → 0.8.5; DEV-16 answers
+
+- 0.8.4 (PR #63, tag + release): Alex checked out an Oct 26 commit to see if a player bug already existed, and the inspect gate blocked everything (even "report a bug") until the manager sentence. `on-central` is no longer gated: one ℹ️ line, and a detached HEAD behind central gets an info line instead of the merge alarm. An independent review found that a branch which *deleted* the inspection would also pass, so `on-central` now needs a complete central inspection and a checkout that doesn't contain the commit that added `AUDIT.md`. 1,054 checks + 12 new, both guards mutation-checked.
+- Dev Plugin 0.9.4 (PR #69 @ `aa195c8`) independently reviewed and approved on GitHub: DEV-12 / DEV-17 / DEV-18 verified by running the hooks (186,536 file names, bash vs TS: 0 differences), the surviving mutation is equivalent. Non-blocking for 0.9.5: `.env-production` / `.env_local` / `.envrc.local` no longer treated as env files. The user merged it; 0.8.5 (PR #64, tag + release) verifies Guardian against it (check-routes 0/0).
+- Guy (yestv_aos, 0.9.3): DEV-15 and the fingerprint fix confirmed; the remaining platform question (routing freshness after `.platform-guardian.json` / `.gitignore` / version bumps) is Yagil's, separate release.
+- DEV-16 (0.9.5) answers drafted: helper allowance yes; approval-vs-continue is instruction-only today; `resume-state.sh` reads `status` directly → wants `feature-flow.ts status --all`; proposal: a dev-plugin UserPromptSubmit hook records the human's typed approval, and the helper refuses without it. Four emails in `~/Downloads/2026-12-02-email-*.md` (Yagil ×2, Alex, Guy) for the user to send.
+- Repo tidy: no open PRs, all local branches were in `master` and are deleted; 44 merged branches remain on GitHub (left on purpose, not asked).
+- **Process improvement:** when changing what Guardian does in a reported situation, walk the reporter's exact case through every message Guardian would show (gate, session start, opener steps), not just the hook that misbehaved: the reviewer found the opener still offered "merge develop" on Alex's commit (memory `walk-reporter-case-end-to-end`).
+- **Next session:** Yagil's reply on DEV-16 (contract: `approval_request`, the typed-approval record, `status --all`) → prepare Guardian against his 0.9.5 branch; Alex's confirmation on 0.8.4.
+
+---
+
 ## Session 24 — 2026-11-29 — Yes client deck; Alex's develop report → 0.8.3 (warn, don't block, on the central branch)
 
 - Client deck for Yes, built new (the Nov 11 team intro was out of date: six plugins, old close flow): `~/Desktop/OnO-Platform-Guardian-Yes.pptx` + PDF + speaker notes, 12 slides, incl. "Claude is the pilot, not a dependency" (Codex / Cursor share skills, hooks, AGENTS.md, MCP). English checked with LanguageTool, no dashes, every claim made specific (e.g. "1,000+ automated checks before every Guardian release"), credit to Yagil; the Hebrew version was dropped by the user.
