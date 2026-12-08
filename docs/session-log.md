@@ -2,6 +2,17 @@
 
 ---
 
+## Session 26 — 2026-12-08 — Dev Plugin 0.9.5 contract reviewed against the RC → Guardian 0.9.0
+
+- Yagil's 0.9.5 integration contract (PR #70 @ `0006862`) checked against the real RC on a repo whose bug was closed by its own `bug-transition.ts`: Guardian 0.8.5 offered the cancelled bug at session start, held `bug-disposition.json` / `approvals/` out of every bug commit, and had no commit boundary. Also found: 0.9.4 silently ignores `--boundary staged` and answers `ready_for_pr: true`; the RC's `plugin.json` still said 0.9.4.
+- 0.9.0 (PR #66, tag + release): closed bugs never offered; `--boundary staged` before every commit in repos with lifecycle records (fails closed, self-staging / unplaceable commits refused); permission prompt on every decision helper (denied in auto / bypass / dontAsk); records and plan approval lines protected; records on `requiredInPr`. 1,180 checks green; `tests/dev-plugin-integration.sh` 13/13 on the RC, 1/1 on 0.9.4.
+- Independent review found 6 groups of bypasses / false blocks (separators, mid-line plan edits, path case / `..`, folder deletion, redirects as paths, aliases / `cd $VAR`) — all fixed and tested; remaining limits in `docs/dev-095-integration.md` § 7a.
+- Yagil agreed to everything: bumps 0.9.5 in final prep, adds the "no `boundary` = never a commit answer" line, accepts the release order. DEV-16 (feature approvals: FA / DD / Dev Plan / TB, fingerprint chains, code-edit gates) moved to 0.9.6; Guardian requirements come after his implementation.
+- **Process improvement:** command-matching guards start with the list of invocation variants as tests, before the regex (memory `pattern-guard-variants-first`).
+- **Next session:** Yagil's final 0.9.5 RC → `tests/dev-plugin-integration.sh` on it, Ekaterina's Windows session, then Guardian 0.9.1 (`verifiedAgainst` 0.9.5).
+
+---
+
 ## Session 25 — 2026-12-02 — Alex's old-commit block → 0.8.4; Dev Plugin 0.9.4 approved → 0.8.5; DEV-16 answers
 
 - 0.8.4 (PR #63, tag + release): Alex checked out an Oct 26 commit to see if a player bug already existed, and the inspect gate blocked everything (even "report a bug") until the manager sentence. `on-central` is no longer gated: one ℹ️ line, and a detached HEAD behind central gets an info line instead of the merge alarm. An independent review found that a branch which *deleted* the inspection would also pass, so `on-central` now needs a complete central inspection and a checkout that doesn't contain the commit that added `AUDIT.md`. 1,054 checks + 12 new, both guards mutation-checked.
