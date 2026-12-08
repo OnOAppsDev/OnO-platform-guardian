@@ -245,6 +245,154 @@ run "git switch -c Main && git commit -m x"; expect "Main (case) → deny" deny 
 rm -rf "$WORK/newp"; git -c init.defaultBranch=main init -q "$WORK/newp"; printf 'x\n' >"$WORK/newp/a.swift"; git -C "$WORK/newp" add a.swift
 run "git commit -m first" "$WORK/newp"; expect "first commit of a brand-new project on main → ask" ask "Commit on main"
 
+# --- dev plugin 0.9.5: state-changing helpers need the employee's click ---------------------
+runm() { # runm MODE CMD — like run, with the session's permission_mode
+  local payload
+  payload="$(jq -cn --arg c "$2" --arg d "$R" --arg m "$1" \
+    '{session_id:"s",cwd:$d,permission_mode:$m,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c}}')"
+  OUT="$(printf '%s' "$payload" | "$HOOK" 2>"$WORK/err")"; RC=$?
+  ERR="$(cat "$WORK/err")"
+}
+fresh
+H='node --no-warnings "/p/scripts'
+run "$H/work-approval.ts\" approve docs/bugs/B-1/bug-work-plan.md --by \"Dana Levi\" --fingerprint sha256:ab"
+expect "work-approval approve → ask, names the approver" ask 'as "Dana Levi"'
+run "$H/bug-transition.ts\" apply close bug:B-1 --root . --expect t1 --by dana --reason 'duplicate of B-2'"
+expect "bug-transition apply → ask, names bug + reason" ask 'bug:B-1 — as "dana", reason: "duplicate of B-2"'
+run "$H/edit-approval.ts\" approve bug:B-1 --by dana --task T2"; expect "edit-approval approve --task → ask" ask "code-edit approval"
+run "$H/edit-approval.ts\" expand bug:B-1 --by dana --path a.kt";  expect "edit-approval expand → ask" ask "code-edit approval"
+run "$H/qa-handoff-gate.ts\" approve bug:B-1 --by dana";          expect "qa-handoff-gate approve → ask" ask "QA handoff"
+run "$H/lifecycle-lock.ts\" recover bug:B-1 --expect abc";         expect "lifecycle-lock recover → ask" ask "lifecycle lock"
+run "bash -c 'node x/bug-transition.ts apply close bug:B-1 --by d'"; expect "wrapped helper → still ask" ask "bug lifecycle decision"
+runm default "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "default mode → ask" ask
+runm acceptEdits "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "acceptEdits → ask" ask
+runm plan "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "plan mode → ask" ask
+runm auto "$H/bug-transition.ts\" apply close bug:B-1 --by d"; expect "auto mode → deny (no prompt shown)" deny "in \`auto\` mode"
+runm bypassPermissions "$H/work-approval.ts\" approve p.md --by d"; expect "bypassPermissions → deny" deny "bypassPermissions"
+runm dontAsk "$H/lifecycle-lock.ts\" recover bug:B-1 --expect x"; expect "dontAsk → deny" deny
+runm someFutureMode "$H/work-approval.ts\" approve p.md --by d"; expect "unknown mode → deny (fail closed)" deny
+# read-only and stop operations are never asked
+run "$H/work-approval.ts\" verify docs/bugs/B-1/bug-work-plan.md";   expect "work-approval verify → none" none
+run "$H/bug-transition.ts\" preview close bug:B-1";                 expect "bug-transition preview → none" none
+run "$H/lifecycle-lock.ts\" status bug:B-1";                        expect "lifecycle-lock status → none" none
+run "$H/task-state.ts\" write bug:B-1 T2 --state failed";           expect "task-state failed → none" none
+run "$H/task-state.ts\" abandon bug:B-1 T2";                        expect "task-state abandon → none" none
+run "$H/edit-approval.ts\" revoke bug:B-1";                         expect "edit-approval revoke → none" none
+run "$H/analyze-bug.ts\" start bug:B-1";                            expect "analyze-bug start → none" none
+runm auto "$H/edit-approval.ts\" revoke bug:B-1";                   expect "revoke in auto mode → none" none
+run "$H/work-approval.ts\" verify p.md && echo approve";            expect "'approve' in another segment → none" none
+run "$H/edit-approval.ts\" approve bug:B-1 --by d && git push origin work"
+expect "helper + push → one ask with both" ask "code-edit approval"
+case "$(printf '%s' "$OUT" | jq -r .hookSpecificOutput.permissionDecisionReason)" in *"Push work"*) ok ;; *) bad "helper + push" "push line missing" ;; esac
+
+# independent review 2026-12-08: other ways of writing the same call
+run "node scripts/bug-transition.ts apply; echo done";        expect "apply; → ask" ask "bug lifecycle decision"
+run "node scripts/bug-transition.ts apply|| true";            expect "apply|| → ask" ask
+run "node scripts/bug-transition.ts apply>out";               expect "apply> → ask" ask
+run "node scripts/bug-transition.ts \"apply\" close bug:B-1"; expect "\"apply\" → ask" ask
+run "node scripts/bug-transition.ts 'apply' close bug:B-1";   expect "'apply' → ask" ask
+run "node \"\$P/scripts/bug-transition.ts\" \\
+  apply close bug:B-1 --by d";                                expect "backslash line break → ask" ask
+run "node scripts/BUG-TRANSITION.ts APPLY close";             expect "upper case (case-insensitive disk) → ask" ask
+runm auto "node scripts/bug-transition.ts apply; echo";       expect "apply; in auto → deny" deny
+runm auto "node x/bug-transition.ts preview close bug:B-1 --reason 'then apply it'"; expect "'apply' in a preview's reason → none" none
+
+# --- dev plugin 0.9.5: lifecycle records aren't removed or rewritten through Bash ----------------
+run "rm docs/bugs/B-1/bug-disposition.json";            expect "rm record → deny" deny "lifecycle record"
+run "git rm -q docs/bugs/B-1/bug-disposition.json";     expect "git rm record → deny" deny
+run "mv docs/bugs/B-1/approvals/ab.md /tmp/";           expect "mv approval snapshot → deny" deny
+run "rm -rf docs/bugs/B-1/unapproved/";                 expect "rm unapproved → deny" deny
+run "sed -i '' 's/a/b/' docs/bugs/B-1/bug-disposition.json"; expect "sed -i record → deny" deny
+run "echo '{}' > docs/bugs/B-1/bug-disposition.json";   expect "> record → deny" deny
+run "rm -rf .git/ono-locks/B-1";                        expect "rm lock → deny" deny "lifecycle lock"
+run "cat docs/bugs/B-1/bug-disposition.json";           expect "read record → none" none
+run "git restore docs/bugs/B-1/bug-disposition.json";   expect "restore record from git → none" none
+run "rm -rf build/approvals/";                          expect "an app's own approvals/ folder → none" none
+
+run "rm -r docs/bugs/B-1/approvals";                    expect "rm approvals (no trailing slash) → deny" deny
+run "cp /dev/null docs/bugs/B-1/bug-disposition.json";  expect "cp over the record → deny" deny
+run "find docs/bugs -name '*.json' -delete";            expect "find -delete under docs/bugs → deny" deny
+run "sed -i '' 's/draft/approved/' docs/bugs/B-1/bug-work-plan.md"; expect "sed -i on a plan → deny" deny "Edit / Write tools"
+run "cat > docs/bugs/B-1/bug-work-plan.md <<'EOF'
+x
+EOF";                                                   expect "> a plan → deny" deny
+run "rm -rf docs/bugs/B-1";                             expect "rm a bug folder, no lifecycle records → none" none
+mk docs/bugs/B-1/bug-disposition.json '{"schema": 1}'
+run "rm -rf docs/bugs/B-1";                             expect "rm a bug folder with records → deny" deny
+run "rm -rf docs/bugs";                                 expect "rm docs/bugs with records → deny" deny
+fresh
+
+# --- dev plugin 0.9.5: the commit boundary (fake plugin + fake node) ------------------------------
+DPI="$WORK/devplugin"; mkdir -p "$DPI/scripts"; : >"$DPI/scripts/pr-readiness.ts"
+printf '{"version":2,"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"scope":"user","installPath":"%s","version":"0.9.5"}]}}' "$DPI" >"$WORK/plugins.json"
+REAL_NODE="$(command -v node)"; export REAL_NODE
+cat >"$WORK/node" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = -e ] && exec "$REAL_NODE" "$@"
+echo "$*" >"$FAKE_ARGS"
+case "${FAKE_DEV:-ok}" in
+  ok) printf '{\n  "contract": "ono-pr-readiness",\n  "plugin": {"version": "0.9.5"},\n  "status": "ok",\n  "compatible": true,\n  "boundary": "staged",\n  "ready_for_commit": true,\n  "blockers": [],\n  "warnings": [{"code": "CLOSED_WORK_UNCOMMITTED", "message": "B-7 is closed; its change in a.kt is only in the working tree"}]\n}\n' ;;
+  staged) printf '{"contract":"ono-pr-readiness","plugin":{"version":"0.9.5"},"status":"ok","compatible":true,"boundary":"staged","ready_for_commit":false,"blockers":[{"code":"CLOSED_WORK_STAGED","message":"bug:B-7 is closed, and changes no approved work accounts for remain staged: a.kt"}],"warnings":[]}\n' ;;
+  old) printf '{"contract":"ono-pr-readiness","plugin":{"version":"0.9.4"},"status":"ok","compatible":true,"ready_for_pr":true,"blockers":[],"warnings":[]}\n' ;;
+  unknown) printf '{"contract":"ono-pr-readiness","status":"ok","compatible":true,"boundary":"staged","ready_for_commit":true,"blockers":[{"code":"SOMETHING_NEW"}]}\n' ;;
+  noflag) printf '{"contract":"ono-pr-readiness","status":"ok","compatible":true,"boundary":"staged","blockers":[]}\n' ;;
+  garbage) echo '{"contract":"ono-pr-readiness", oops' ;;
+  silent) exit 0 ;;
+esac
+EOF
+chmod +x "$WORK/node"
+export FAKE_ARGS="$WORK/fake-args"
+lc() { PG_PLUGINS_FILE="$WORK/plugins.json" PG_NODE="$WORK/node" FAKE_DEV="$1" run "$2"; }
+fresh; mk src/a.kt; git -C "$R" add src/a.kt
+rm -f "$FAKE_ARGS"; lc staged "git commit -m x"; expect "no lifecycle records → no check, ask" ask "Commit on work"
+[ ! -f "$FAKE_ARGS" ] && ok || bad "no lifecycle records" "the plugin was asked"
+mk docs/bugs/B-7/bug-disposition.json '{"schema": 1}'
+lc ok "git commit -m x";        expect "lifecycle repo, ready → ask + the plugin's warning" ask "CLOSED_WORK_UNCOMMITTED"
+case "$(cat "$FAKE_ARGS")" in *"check --root "*"/repo --contract 1 --boundary staged") ok ;; *) bad "staged args" "$(cat "$FAKE_ARGS")" ;; esac
+lc staged "git commit -m x";    expect "CLOSED_WORK_STAGED → deny with the plugin's message" deny "CLOSED_WORK_STAGED: bug:B-7 is closed"
+lc old "git commit -m x";       expect "0.9.4 answers the PR question only → deny, update" deny "answers only the pull-request question"
+lc unknown "git commit -m x";   expect "an unknown blocker → deny" deny "SOMETHING_NEW"
+lc noflag "git commit -m x";    expect "no ready_for_commit → deny" deny "cannot go ahead"
+lc garbage "git commit -m x";   expect "unreadable answer → deny" deny "unreadable answer"
+lc silent "git commit -m x";    expect "no answer → deny" deny "no answer"
+PG_PLUGINS_FILE="$WORK/none.json" PG_NODE="$WORK/node" run "git commit -m x"; expect "dev plugin not installed → deny" deny "isn't installed"
+lc ok "git add src/a.kt && git commit -m x"; expect "add && commit → deny: stage first" deny "Stage first"
+lc ok "git commit -am x";       expect "commit -am → deny" deny "Stage first"
+lc ok "git commit -qam x";      expect "commit -qam → deny" deny "Stage first"
+lc ok "git commit src/a.kt -m x"; expect "commit <path> → deny" deny "Stage first"
+lc ok "git commit -m x -- src/a.kt"; expect "commit -- <path> → deny" deny "Stage first"
+lc ok "git commit -qm x";       expect "commit -qm → checked, ask" ask "Commit on work"
+lc ok "git commit -S -m x --author 'A <a@b>'"; expect "commit -S --author → checked, ask" ask
+lc ok "bash -c 'git commit -m x'"; expect "wrapped commit in a lifecycle repo → deny" deny "wrapped command"
+lc ok "git push origin work";   expect "push only → no staged check" ask "Push work"
+lc ok "git commit -m x 2>&1";      expect "2>&1 isn't a path → checked, ask" ask "Commit on work"
+lc ok "git commit -m x >/dev/null 2>/dev/null"; expect "redirects aren't paths → ask" ask
+lc ok "git commit -m x ."; expect "commit . (a pathspec) → deny" deny "Stage first"
+lc ok "git commit -F - <<'EOF'
+fix: thing
+git add everything
+EOF";                              expect "here-doc message → checked, ask" ask "Commit on work"
+lc ok "git commit -m \"\$(cat <<'EOF'
+fix: thing
+
+git add src/a.kt was wrong
+EOF
+)\"";                              expect "\$(cat <<EOF) message with a 'git add' line → ask" ask "Commit on work"
+lc staged "/usr/bin/git commit -m x"; expect "/usr/bin/git → checked" deny "CLOSED_WORK_STAGED"
+git -C "$R" config alias.ci commit
+lc staged "git ci -m x";           expect "alias ci=commit → checked" deny "CLOSED_WORK_STAGED"
+git -C "$R" config alias.cia "commit -a"
+lc ok "git cia -m x";              expect "alias with -a → stage first" deny "Stage first"
+lc staged "git -c alias.zz=commit zz -m x"; expect "-c alias → checked" deny "CLOSED_WORK_STAGED"
+lc ok "cd \"\$R\" && git commit -m x"; expect "cd \$VAR in a lifecycle repo → unreadable → deny" deny "wrapped command"
+lc ok "GIT_DIR=/x/.git git commit -m x"; expect "GIT_DIR → unreadable → deny here" deny "wrapped command"
+lc ok "git --git-dir=/x/.git --work-tree=/x commit -m x"; expect "--git-dir → unreadable → deny here" deny "wrapped command"
+rm -f "$R/docs/bugs/B-7/bug-disposition.json"; mkdir -p "$R/docs/bugs/B-8"
+printf -- '---\nstatus: approved\nlifecycle_record: sha256:ab\n---\n' >"$R/docs/bugs/B-8/bug-work-plan.md"
+lc staged "git commit -m x";    expect "plan marker only (record gone) → still checked" deny "CLOSED_WORK_STAGED"
+git -C "$R" switch -q main
+lc staged "git commit -m x";    expect "protected branch wins over the boundary" deny "protected branch"
+
 # --- switches / robustness -------------------------------------------------------------
 fresh; mk notes.md
 OUT="$(jq -cn --arg d "$R" '{cwd:$d,tool_input:{command:"git add notes.md"}}' | PG_COMMIT_GUARD=off "$HOOK")"; RC=$?; ERR=""

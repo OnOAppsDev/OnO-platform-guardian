@@ -20,7 +20,22 @@
 # Protected branches (scripts/protected-branch.sh: main, master, the project's central branch when
 # certain): a `git commit` on one, or a `git push` whose target is one → deny, before anything else.
 # A commit / push Guardian can't fully read (inside bash -c, sh -c, eval) while on one → deny too (0.8.3).
-# Fails open: anything it can't parse → no output, exit 0. Never writes stderr.
+# Dev plugin 0.9.5 (its docs/guardian-integration.md § 11), on top:
+#   - a state-changing lifecycle / approval helper (bug-transition.ts apply, work-approval.ts approve,
+#     edit-approval.ts approve|expand, qa-handoff-gate.ts approve, lifecycle-lock.ts recover) → "ask":
+#     the employee confirms the exact call (operation, --by, --reason) in a permission prompt — only a
+#     human answers it. In a mode where Claude Code shows no prompt (auto, bypassPermissions, dontAsk
+#     — hook input permission_mode) → deny: no click, no decision. Stop operations are never asked.
+#   - removing / overwriting a bug's lifecycle record, approval snapshots or lifecycle locks through
+#     Bash (rm, mv, sed -i, > …) → deny; they are the plugin helpers' alone.
+#   - a `git commit` in a repo with bug lifecycle records (docs/bugs/*/bug-disposition.json, or a plan
+#     with lifecycle_record) → the plugin's `pr-readiness.ts --boundary staged` first: blockers
+#     (CLOSED_WORK_STAGED, BUG_DISPOSITION_*, …), an older plugin that doesn't answer the commit
+#     question, or no answer at all → deny (fail closed). A commit that stages on its own (-a, paths,
+#     `git add … && git commit`) → deny: stage first, then commit alone, so the check sees the index.
+#     Repos without lifecycle records never run it (nothing to enforce, no delay).
+# Fails open: anything it can't parse → no output, exit 0 (the lifecycle checks above fail closed).
+# Never writes stderr.
 #
 # Env: PG_COMMIT_GUARD=off disables it; PG_ALLOWLIST overrides the allowlist path.
 
@@ -28,7 +43,10 @@
 exec 2>/dev/null
 
 payload="$(cat)"
-case "$payload" in *git*) ;; *) exit 0 ;; esac
+case "$payload" in
+  *[Gg][Ii][Tt]*|*[Bb][Uu][Gg]*|*[Aa][Pp][Pp][Rr][Oo][Vv]*|*[Ll][Oo][Cc][Kk]*) ;;
+  *) exit 0 ;;
+esac
 command -v git >/dev/null || exit 0
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -62,9 +80,69 @@ json_str() {
 }
 
 cmd="$(json_str command tool_input)"
-case "$cmd" in *git*) ;; *) exit 0 ;; esac
 dir="$(json_str cwd)"
 [ -d "$dir" ] || dir="${CLAUDE_PROJECT_DIR:-$PWD}"
+
+json_esc() {
+  printf '%s' "$1" | tr -d '\000-\011\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' \
+    | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }'
+}
+emit() { # emit DECISION REASON
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"%s","permissionDecisionReason":"%s"}}\n' \
+    "$1" "$(json_esc "$2")"
+}
+
+# --- dev plugin 0.9.5: lifecycle records and human decisions (before the git-only parsing) ----------
+# lifecycle_repo TOPLEVEL → exit 0 when the dev plugin tracks bug lifecycles there
+lifecycle_repo() {
+  [ -n "$(git -C "$1" ls-files --cached --others --exclude-standard -- '*bug-disposition.json' | head -n 1)" ] && return 0
+  git -C "$1" grep -q --untracked -e '^lifecycle_record:' -- '*bug-work-plan.md'
+}
+# one line per command, case folded (macOS / Windows disks ignore case): `\` + newline joined
+flat="$(printf '%s\n' "$cmd" | awk '{ if (sub(/\\$/, "")) printf "%s ", $0; else print }' | tr '[:upper:]' '[:lower:]')"
+has() { printf '%s\n' "$flat" | grep -Eq "$1"; }
+deny_record() {
+  emit deny "[platform-guardian] Blocked: this would remove, unstage or rewrite a bug's lifecycle record, approval snapshot, lifecycle lock or Bug Work Plan through the shell — only the dev plugin's helpers write those, and Claude edits a plan only with the Edit / Write tools (Ono rule).
+Don't work around it. Report the dev plugin's outcome to the employee and follow its route: \`/analyze-bug <key>\` shows the bug's state; a missing record is restored from git (\`git restore <path>\`); a bug is closed with the plugin's own lifecycle decision, never by deleting its folder; a lock is recovered only with \`lifecycle-lock.ts recover\` after the employee decides. If the employee really wants it, they run the command themselves."
+  exit 0
+}
+w='[^;&|]*'   # the rest of one shell segment
+rec='(docs/bugs/[^[:space:];&|]*(bug-disposition\.json|/approvals|/unapproved)|ono-locks)'
+plan='docs/bugs/[^[:space:];&|]*bug-work-plan\.md'
+has "(^|[^[:alnum:]_.-])(rm|mv|cp|install|unlink|shred|truncate|ln)[[:space:]]$w$rec|(sed|perl)[[:space:]]+(-[a-z]*i|--in-place)$w($rec|$plan)|>[[:space:]]*[^;&|[:space:]]*($rec|$plan)|tee[[:space:]]$w($rec|$plan)|find[[:space:]]$w(docs/bugs|ono-locks)$w(-delete|-exec[[:space:]]+rm)" && deny_record
+# a whole bug folder (or docs/bugs) removed or moved, where bugs have lifecycle records
+if has "(^|[^[:alnum:]_.-])(rm|mv)[[:space:]]${w}docs/bugs(/[^/[:space:];&|]+)?/?([[:space:];&|]|\$)"; then
+  t="$(git -C "$dir" rev-parse --show-toplevel)" && lifecycle_repo "$t" && deny_record
+fi
+# state-changing helpers: the employee's own click, on the exact call. The subcommand is the first
+# argument after the script (the plugin's documented form); variables, globs and xargs can't be read.
+helper=""
+sc() { has "$1(\.ts)?[\"']?[[:space:]]+[\"']?($2)([\"']|[^[:alnum:]_-]|\$)"; }
+if sc bug-transition apply; then helper="apply a bug lifecycle decision (bug-transition.ts apply)"
+elif sc work-approval approve; then helper="record a plan approval (work-approval.ts approve)"
+elif sc edit-approval 'approve|expand'; then helper="record a code-edit approval for a fix cycle or task (edit-approval.ts approve / expand)"
+elif sc qa-handoff-gate approve; then helper="approve the QA handoff (qa-handoff-gate.ts approve)"
+elif sc lifecycle-lock recover; then helper="recover a bug's lifecycle lock (lifecycle-lock.ts recover)"
+fi
+helper_why=""
+if [ -n "$helper" ]; then
+  arg() { printf '%s' "$cmd" | sed -nE "s/.*--$1(=|[[:space:]]+)(\"([^\"]*)\"|'([^']*)'|([^[:space:]]+)).*/\3\4\5/p" | head -n 1; }
+  by="$(arg by)"; reason="$(arg reason)"; work="$(printf '%s' "$cmd" | grep -Eo 'bug:[A-Za-z0-9._-]+' | head -n 1)"
+  mode="$(json_str permission_mode)"
+  case "$mode" in
+    ''|default|acceptEdits|plan) ;;
+    *) emit deny "[platform-guardian] Blocked: Claude wants to ${helper}${work:+ for $work}. That is the employee's decision, confirmed with their own click — and in \`$mode\` mode Claude Code shows no permission prompt.
+Tell the employee in one line: switch to the normal permission mode (Shift+Tab) and answer the plugin's question again, or run the command themselves by typing it with \`!\` in front. Never retry it on your own."
+       exit 0 ;;
+  esac
+  helper_why="
+• ${helper}${work:+ for $work} — as \"${by:-?}\"${reason:+, reason: \"$reason\"}. Approve only if YOU just chose this exact option and that is your name. \"Continue\" or \"yes\" to something else is not this decision."
+fi
+case "$cmd" in *git*) ;; *)
+  [ -n "$helper_why" ] && emit ask "[platform-guardian] Claude wants to:$helper_why
+Nothing is decided for you. Not sure? Choose No and ask Claude why."
+  exit 0 ;;
+esac
 
 # --- allowlist → lines "commit<TAB>glob" / "never<TAB>glob" / "except<TAB>glob" --------
 rules="$(awk '
@@ -168,6 +246,12 @@ commits="" pushes=""   # branch per `git commit` / `git push` in the command
 blocked=""             # "commit on X" / "push to X" where X is a protected branch
 switched=""            # `git switch -c X` / `checkout -b X` earlier in the same command → later
                        # commits / pushes happen on X, not on today's branch
+commit_tops=""         # repo of each `git commit` (0.9.5 commit boundary)
+cli_alias=""           # `git -c alias.X=Y` in this command: "X<TAB>Y" lines
+dir_unknown=""         # cd / pushd to a folder Guardian can't resolve, --git-dir, GIT_DIR=…
+case "$cmd" in *GIT_DIR=*|*GIT_WORK_TREE=*) dir_unknown=1 ;; esac
+self_staging=""        # the index changes inside this command (git add / rm / mv before the commit,
+                       # commit -a / -i / -o / paths) → the staged check can't see the commit's content
 
 add_new() { # add_new TOPLEVEL PATHS(newline-separated, repo-relative)
   local top="$1" tracked p
@@ -182,7 +266,14 @@ $2
 EOF
 }
 
-segments="$(printf '%s\n' "$cmd" | awk '{ if (sub(/\\$/, "")) printf "%s ", $0; else print }' | sed -e 's/&&/\
+session_dir="$dir"   # where the session is — a commit Guardian can't place is judged here
+segments="$(printf '%s\n' "$cmd" | awk '
+  # a here-document body is data (a commit message), never a command: keep its opening line only
+  doc != "" { t = $0; if (strip) sub(/^\t+/, "", t); if (t == doc) doc = ""; next }
+  { line = $0
+    if (match(line, /<<-?[ \t]*["\047]?[A-Za-z_][A-Za-z0-9_]*["\047]?/)) {
+      d = substr(line, RSTART, RLENGTH); strip = (d ~ /^<<-/); gsub(/^<<-?[ \t]*["\047]?|["\047]$/, "", d); doc = d }
+    if (sub(/\\$/, "", line)) printf "%s ", line; else print line }' | sed -e 's/&&/\
 /g' -e 's/[;|]/\
 /g')"
 
@@ -192,7 +283,7 @@ while IFS= read -r seg; do
   seg="$(printf '%s' "$seg" | sed -E -e 's/^[[:space:]]+//' \
     -e 's/^(([({][[:space:]]*)|((if|then|do|else|env|command|exec|time)[[:space:]]+))*//' \
     -e 's/^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*//' \
-    -e 's/[[:space:]]*[)}]+[[:space:]]*$//')"
+    -e 's/[[:space:]]*[)}]+[[:space:]]*$//' -e 's#^[^[:space:]]*/git([[:space:]]|$)#git\1#' -e 's/^pushd([[:space:]]|$)/cd\1/')"
   case "$seg" in
     cd|cd\ *|git|git\ *) ;;
     *) continue ;;
@@ -207,7 +298,8 @@ EOF
   [ "$#" -gt 0 ] || continue
 
   if [ "$1" = cd ]; then
-    case "${2:-}" in ''|*'$'*|*'`'*|'~'*) continue ;; esac
+    # a folder Guardian can't resolve: later commits / pushes are judged as unreadable (0.9.0)
+    case "${2:-}" in ''|*'$'*|*'`'*|'~'*) dir_unknown=1; continue ;; esac
     case "$2" in /*) d="$2" ;; *) d="$dir/$2" ;; esac
     [ -d "$d" ] && dir="$d"
     continue
@@ -218,8 +310,8 @@ EOF
   while [ "$#" -gt 0 ]; do
     case "$1" in
       -C) gdir="$(cd "$gdir" && cd "${2:-.}" && pwd)" || continue 2; shift 2 ;;
-      -c) shift 2 ;;
-      --git-dir*|--work-tree*) continue 2 ;;
+      -c) case "${2:-}" in alias.*=*) a="${2#alias.}"; cli_alias="$cli_alias${a%%=*}	${a#*=}$nl" ;; esac; shift 2 ;;
+      --git-dir*|--work-tree*) dir_unknown=1; continue 2 ;;
       -*) shift ;;
       *) break ;;
     esac
@@ -227,6 +319,16 @@ EOF
   [ "$#" -gt 0 ] || continue
   sub="$1"; shift
   top="$(git -C "$gdir" rev-parse --show-toplevel)" || continue
+  # an alias (`git ci`, `-c alias.ci=commit`) is judged as what it runs, with its own arguments
+  case "$sub" in add|stage|commit|push|switch|checkout|status|log|diff|show|fetch|pull|branch|restore|reset|rm|mv) ;;
+    *) al="$(printf '%s' "$cli_alias" | awk -F'\t' -v k="$sub" '$1 == k { v = $2 } END { print v }')"
+       [ -n "$al" ] || al="$(git -C "$top" config --get "alias.$sub")"
+       case "$al" in
+         ''|'!'*) ;;
+         *) set -- $al "$@"; sub="$1"; shift ;;
+       esac ;;
+  esac
+  case "$sub" in commit|push) [ -n "$dir_unknown" ] && { unparsed=1; continue; } ;; esac
 
   branch_now() { [ -n "$switched" ] && printf '%s' "$switched" ||
     git -C "$top" symbolic-ref --short -q HEAD 2>/dev/null || git -C "$top" rev-parse --abbrev-ref HEAD 2>/dev/null; }
@@ -246,7 +348,9 @@ EOF
         shift
       done
       ;;
+    rm|mv|restore|reset|apply|checkout-index|update-index|read-tree) self_staging=1 ;;
     add|stage)
+      self_staging=1
       case "$seg" in *'$'*|*'`'*) continue ;; esac
       # interactive modes would wait for input (and -i ignores --dry-run)
       for a in "$@"; do
@@ -289,6 +393,30 @@ EOF
     commit)
       cur="$(branch_now)"
       commits="$commits$cur$nl"
+      commit_tops="$commit_tops$top$nl"
+      # does the commit stage anything itself? -a / -i / -o / -p, pathspecs, --pathspec-from-file
+      skipv=""
+      for a in "$@"; do
+        [ -n "$skipv" ] && { skipv=""; continue; }
+        case "$a" in
+          '<'*|'>'*|[0-9]'>'*|'&>'*|*'>&'*) case "$a" in '<'|'>'|'>>'|[0-9]'>'|[0-9]'>>'|'<<'|'<<-'|'&>') skipv=1 ;; esac ;;   # a redirect, not a path
+          --) self_staging=1; break ;;
+          -m|-F|-C|-c|-t|--message|--file|--reuse-message|--reedit-message|--template|--author|--date|\
+          --fixup|--squash|--cleanup|--trailer) skipv=1 ;;
+          --all|--include|--only|--interactive|--patch|--pathspec-from-file*) self_staging=1 ;;
+          --*) ;;
+          -?*) c="${a#-}"   # a short cluster, e.g. -am "msg", -qm
+               while [ -n "$c" ]; do
+                 case "$c" in
+                   [aiop]*) self_staging=1 ;;
+                   [mFCct]*) [ "${#c}" -eq 1 ] && skipv=1; break ;;
+                   [Su]*) break ;;   # -S<keyid> / -u<mode>: the rest is its value
+                 esac
+                 c="${c#?}"
+               done ;;
+          *) self_staging=1 ;;   # a pathspec
+        esac
+      done
       # a first commit in a brand-new project (no commits yet) isn't guarded — nothing to protect
       if [ -n "$switched" ] || git -C "$top" rev-parse -q --verify HEAD >/dev/null; then
         "$here/../scripts/protected-branch.sh" is "$cur" "$top" && blocked="${blocked}commit on $cur$nl"
@@ -301,15 +429,74 @@ done <<EOF
 $segments
 EOF
 
-if [ -z "$commits$pushes" ] && printf '%s' "$cmd" | grep -Eq \
-   '(^|[^[:alnum:]_./-])git([[:space:]]+(-[Cc][[:space:]]+[^[:space:]]+|-[^[:space:]]+))*[[:space:]]+(commit|push)([^[:alnum:]_-]|$)'; then
-  unparsed=1
+if [ -n "${unparsed:-}" ] || { [ -z "$commits$pushes" ] && printf '%s' "$cmd" | grep -Eq \
+   '(^|[^[:alnum:]_./-])git([[:space:]]+(-[Cc][[:space:]]+[^[:space:]]+|-[^[:space:]]+))*[[:space:]]+(commit|push)([^[:alnum:]_-]|$)'; }; then
+  unparsed=1; dir="$session_dir"
   # 0.8.3: edits on the central branch are allowed now (write guard warns), so a commit hidden in
   # bash -c / sh -c / eval must not reach it through a click either → on a protected branch, deny
   pb="$("$here/../scripts/protected-branch.sh" check "${dir:-${CLAUDE_PROJECT_DIR:-$PWD}}")"
   if [ "${pb%%	*}" = protected ]; then pbr="${pb#*	}"; blocked="${blocked}a git commit / push inside a wrapped command on ${pbr%%	*}$nl"; fi
 fi
-[ -n "$new_files$commits$pushes${unparsed:-}" ] || exit 0
+[ -n "$new_files$commits$pushes${unparsed:-}$helper_why" ] || exit 0
+
+# --- dev plugin 0.9.5: the commit boundary ----------------------------------------------------------
+# A repo with bug lifecycle records: before Claude commits, the plugin's own staged check decides
+# (closed bugs' changes must not ride along). Fails closed: no answer → no commit through Claude.
+boundary_note=""
+staged_check() { # TOPLEVEL → "OK<TAB><first warning or nothing>" (commit may go ahead) or "X<TAB><why not>"
+  local top="$1" out
+  if [ -n "$self_staging" ]; then
+    printf 'X\t%s' "this command stages files itself (git add / rm / mv before the commit, or commit -a / -i / -o / paths), so the dev plugin's commit check can't see what the commit will carry.
+Stage first (\`git add <paths>\` — explicit paths), then run \`git commit -m \"…\"\` as its own command, without -a or paths."; return
+  fi
+  out="$(cd "$top" && "$here/../scripts/dev-plugin.sh" readiness --boundary staged 2>/dev/null)"
+  case "$out" in
+    *'"guardian"'*'dev-plugin-not-installed'*)
+      printf 'X\t%s' "the dev plugin (ono-mobile-dev-plugin) isn't installed or enabled, so the commit can't be checked against the bugs' lifecycle. Install or enable it (\`/plugin\`), then \`/reload-plugins\`, and commit again."; return ;;
+    *'"guardian"'*'dev-plugin-too-old'*)
+      printf 'X\t%s' "the installed dev plugin is too old to check this repo's bug lifecycle. Update it: \`/plugin\` → Installed → ono-mobile-dev-plugin → update, then \`/reload-plugins\`, and commit again."; return ;;
+    *'"guardian"'*'node-'*)
+      printf 'X\t%s' "Node.js is missing or unsupported, so the dev plugin can't check the commit. Install a supported Node.js (the session start's TOOLS line names it) and commit again."; return ;;
+    '{'*'"contract"'*) ;;
+    *) printf 'X\t%s' "the dev plugin's commit check gave no answer. Try again; if it keeps failing, report it (\`platform-guardian:report-bug\`)."; return ;;
+  esac
+  # parsed by the Node.js that just answered (no jq): ready_for_commit, the blockers, the first warning.
+  # Anything but an explicit staged "ready" with no blockers is a stop — an unknown outcome never passes.
+  printf '%s' "$out" | "${PG_NODE:-node}" -e '
+    let s = ""; process.stdin.on("data", d => s += d).on("end", () => {
+      let r; try { r = JSON.parse(s); } catch (e) { r = null; }
+      if (!r) { console.log("X\tthe dev plugin gave an unreadable answer to the commit check."); return; }
+      if (r.boundary !== "staged") {
+        console.log("X\tthe installed dev plugin (" + ((r.plugin || {}).version || "?") + ") answers only the pull-request question, not the commit question this repo needs (dev plugin 0.9.5 or later). Update it: `/plugin` → Installed → ono-mobile-dev-plugin → update, then `/reload-plugins`, and commit again."); return;
+      }
+      const bl = Array.isArray(r.blockers) ? r.blockers : [];
+      if (r.status !== "ok" || r.compatible === false || r.ready_for_commit !== true || bl.length) {
+        const m = bl.slice(0, 3).map(b => "• " + (b.code || "?") + ": " + (b.message || "")).join("\n");
+        console.log("X\tthe dev plugin says this commit cannot go ahead:\n" + (m || "• status " + (r.status || "?") + ", ready_for_commit " + r.ready_for_commit) +
+          "\nNothing was staged, unstaged or reverted. Show the employee these lines. Reverting, transferring or reactivating is their decision, asked by the plugin itself; never unstage or revert on your own."); return;
+      }
+      const w = (Array.isArray(r.warnings) ? r.warnings : [])[0];
+      console.log("OK\t" + (w ? (w.code || "") + ": " + (w.message || "") : ""));
+    });' 2>/dev/null || printf 'X\t%s' "the dev plugin's commit check gave no answer."
+}
+if [ -z "$blocked" ]; then
+  if [ -n "${unparsed:-}" ]; then
+    t="$(git -C "$dir" rev-parse --show-toplevel)" && lifecycle_repo "$t" &&
+      blocked_lc="a git commit / push inside a wrapped command can't be checked against this repo's bug lifecycle — run \`git commit\` / \`git push\` as its own command."
+  fi
+  while [ -z "${blocked_lc:-}" ] && IFS= read -r t; do
+    [ -n "$t" ] || continue
+    lifecycle_repo "$t" || continue
+    v="$(staged_check "$t")"
+    case "$v" in
+      OK"	"*) [ -n "${v#OK	}" ] && boundary_note="${v#OK	}" ;;
+      X"	"*) blocked_lc="${v#X	}" ;;
+      *) blocked_lc="the dev plugin's commit check gave no answer." ;;
+    esac
+  done <<EOF
+$(printf '%s' "$commit_tops" | sort -u)
+EOF
+fi
 
 # the employee asked in chat to include specific files → Claude re-runs with PG_INCLUDE_FILES=1,
 # and the employee still confirms them in the permission prompt below
@@ -331,18 +518,12 @@ list() { # list LINES → "a, b, c (+N more)"
   printf '%s' "$1" | awk 'NF { n++; if (n <= 10) out = out (n > 1 ? ", " : "") $0 }
     END { if (n > 10) out = out " (+" n - 10 " more)"; printf "%s", out }'
 }
-json_esc() {
-  printf '%s' "$1" | tr -d '\000-\011\013-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' \
-    | awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }'
-}
-emit() { # emit DECISION REASON
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"%s","permissionDecisionReason":"%s"}}\n' \
-    "$1" "$(json_esc "$2")"
-}
-
 if [ -n "$blocked" ]; then
   emit deny "[platform-guardian] Blocked: $(list "$(printf '%s' "$blocked" | sort -u)") — a protected branch (main, master or this project's central branch). Ono rule: work goes into a PR, never straight onto a protected branch.
 Tell the employee in one line. If the work is on the protected branch, offer to move it to a work branch: ask for a short name, then \`git switch -c <name>\` (uncommitted changes move with it), commit there and open a PR. If they really need it, they run the git command themselves."
+elif [ -n "${blocked_lc:-}" ]; then
+  emit deny "[platform-guardian] Commit stopped: this repo tracks bug lifecycles (dev plugin 0.9.5), and $blocked_lc
+If the employee needs this commit now regardless, they run the git command themselves."
 elif [ -n "$never" ]; then
   emit deny "[platform-guardian] Blocked: these new files must never be committed — secrets or plugin scratch files (routing/committed-artifacts.json): $(list "$never").
 Stage only the other files (list paths explicitly, not \`git add .\`) and add these to .gitignore. If the employee really needs one of them in git, they run the git command themselves."
@@ -350,11 +531,12 @@ elif [ -n "$stray" ]; then
   emit deny "[platform-guardian] Left out of the commit: these new files are documents, data or plugin working files, not code: $(list "$stray").
 Ono rule: only code goes into a commit unless the employee asks for a file. Stage only the other files (list paths explicitly, not \`git add .\` / \`-A\`) and keep these on disk — don't delete them and don't add them to .gitignore. Then tell the employee in one line which files stayed out. Only if the employee explicitly named a file to include, re-run with that path only: \`PG_INCLUDE_FILES=1 git add <path>\` — the employee then confirms it in a permission prompt; never use it on your own. A project can always commit some paths by listing them in .platform-guardian.json \"commitPaths\"."
 else
-  why=""
+  why="$helper_why"
   [ -n "$included" ] && why="$why
 • Add non-code files to git: $(list "$included") — approve only if YOU asked for these files."
   [ -n "$commits" ] && why="$why
-• Commit on $(list "$(printf '%s' "$commits" | sort -u)") — approve only if you asked for a commit (e.g. \"close the session\")."
+• Commit on $(list "$(printf '%s' "$commits" | sort -u)") — approve only if you asked for a commit (e.g. \"close the session\").${boundary_note:+
+  ℹ️ dev plugin: $boundary_note}"
   [ -n "$pushes" ] && why="$why
 • Push $(list "$(printf '%s' "$pushes" | sort -u)") to the server — approve only if you asked for it."
   [ -n "${unparsed:-}" ] && why="$why
