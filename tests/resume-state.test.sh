@@ -307,6 +307,48 @@ printf -- '---\nstatus: passed\n---\n' >"$B/docs/bugs/BUG-7/verification-c2.md"
 printf -- '---\nreview_schema: 1\n---\n' >"$B/docs/bugs/BUG-7/review-c2.md"
 expect "cycle-1 handoff does not cover cycle 2" "$B" "fix reviewed (cycle 2), not handed to QA · next: /pre-pr bug:BUG-7 (skips itself if already done), then /create-dev-qa-notes bug:BUG-7"
 
+# ---------- dev bugs: 0.9.5 lifecycle record (bug-disposition.json, as bug-transition.ts writes it) ----------
+L="$WORK/lifecycle"; repo "$L"; mkdir -p "$L/docs/bugs/B-1" "$L/docs/bugs/B-2"
+for k in B-1 B-2; do
+  printf -- '---\nwork_type: bug\nbug_key: %s\nstatus: approved\nfix_cycle: 1\napproved_cycle: 1\nlifecycle_record: sha256:aa\n---\n\n## Tasks\n\n| id | d |\n|----|---|\n| T1 | fix |\n' "$k" >"$L/docs/bugs/$k/bug-work-plan.md"
+done
+event() { # event <seq> <type> [kind] → one event, pretty-printed like the plugin (nested "type" keys deeper)
+  printf '    {\n      "seq": %s,\n      "type": "%s",\n      "prev": null,\n      "state": {\n        "fix_cycle": 1,\n        "claims": {\n          "type": "files",\n          "files": []\n        }\n      },\n      "params": {\n        "kind": "%s"\n      },\n      "token": "t",\n      "by": "dana",\n      "reason": "r",\n      "fp": "sha256:x"\n    }' "$1" "$2" "${3:-}"
+}
+record() { # record <bug> <event…> — events already rendered
+  local k="$1"; shift
+  { printf '{\n  "schema": 1,\n  "bug_key": "%s",\n  "events": [\n' "$k"; local first=1
+    for e in "$@"; do [ -n "$first" ] || printf ',\n'; first=; printf '%s' "$e"; done
+    printf '\n  ]\n}\n'; } >"$L/docs/bugs/$k/bug-disposition.json"
+}
+printf -- '---\nwork_type: bug\nbug_key: B-2\nstatus: approved\nfix_cycle: 1\napproved_cycle: 1\n---\n\n## Tasks\n\n| id | d |\n|----|---|\n| T1 | fix |\n' >"$L/docs/bugs/B-2/bug-work-plan.md"
+record B-1 "$(event 1 closed cancelled)"
+o="$("$RS" "$L")"
+case "$o" in *"bug B-1"*) bad "closed (cancelled) bug is never offered" "$o" ;; *) ok ;; esac
+case "$o" in *"bug B-2 · fixing, cycle 1"*) ok ;; *) bad "an active bug next to a closed one is still listed" "$o" ;; esac
+record B-1 "$(event 1 closed superseded)"
+o="$("$RS" "$L")"; case "$o" in *"bug B-1"*) bad "superseded bug is never offered" "$o" ;; *) ok ;; esac
+record B-1 "$(event 1 closed abandoned)" "$(event 2 transferred)"
+o="$("$RS" "$L")"; case "$o" in *"bug B-1"*) bad "closed, then transferred → still closed" "$o" ;; *) ok ;; esac
+record B-1 "$(event 1 closed cancelled)" "$(event 2 reactivated)"
+expect "reactivated → listed again" "$L" "bug B-1 · fixing, cycle 1 (0/1 tasks complete) · next: /implement-task bug:B-1 T1"
+record B-1 "$(event 1 history-unverified)"
+expect "active with history events → listed" "$L" "bug B-1 · fixing, cycle 1"
+printf '{"schema": 1, "events": []}\n' >"$L/docs/bugs/B-1/bug-disposition.json"
+expect "record without events → stop, unreadable" "$L" "bug B-1 · stopped — its lifecycle record can't be read · next: /analyze-bug B-1"
+printf 'not json\n' >"$L/docs/bugs/B-1/bug-disposition.json"
+expect "garbage record → unreadable" "$L" "lifecycle record can't be read"
+record B-1 "$(event 1 closed cancelled)"; sed -i.bak 's/$/\r/' "$L/docs/bugs/B-1/bug-disposition.json"
+o="$("$RS" "$L")"; case "$o" in *"bug B-1"*) bad "CRLF record still read as closed" "$o" ;; *) ok ;; esac
+rm -f "$L/docs/bugs/B-1/bug-disposition.json"*
+expect "marker, record gone → stop, restore from git" "$L" "bug B-1 · stopped — its lifecycle record (bug-disposition.json) is gone · next: your step — restore it from git"
+sed -i.bak '/^lifecycle_record:/d' "$L/docs/bugs/B-1/bug-work-plan.md"
+record B-1 "$(event 1 closed cancelled)"; git -C "$L" add -A; git -C "$L" -c user.name=t -c user.email=t@t commit -qm r
+rm -f "$L/docs/bugs/B-1/bug-disposition.json"
+expect "no marker, but the record is in HEAD → missing" "$L" "lifecycle record (bug-disposition.json) is gone"
+git -C "$L" rm -q --cached docs/bugs/B-1/bug-disposition.json; git -C "$L" -c user.name=t -c user.email=t@t commit -qm r2
+expect "no record, no marker, not in HEAD → a pre-0.9.5 bug, listed as before" "$L" "bug B-1 · fixing, cycle 1"
+
 # ---------- inspector ----------
 I="$WORK/insp"; repo "$I"
 w "$I/AUDIT.md" <<'EOF'

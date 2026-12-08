@@ -66,6 +66,26 @@ get() {
     }'
 }
 
+# lifecycle <bug dir> <plan frontmatter>: the bug's state from the dev plugin's lifecycle record
+# (0.9.5, docs/bugs/<key>/bug-disposition.json — written only by its bug-transition.ts, pretty-printed:
+# event fields at six spaces). The last `closed` / `reactivated` event decides:
+#   none (no record) · active · closed · missing (the plan's lifecycle_record marker, or HEAD, says
+#   it existed) · unreadable. Apparent only: the chain's integrity is the plugin's to check.
+lifecycle() {
+  local rec="${1}bug-disposition.json"
+  if [ ! -f "$rec" ]; then
+    if [ -n "$(get "$2" lifecycle_record)" ] || git cat-file -e "HEAD:$rec" 2>/dev/null; then echo missing; else echo none; fi
+    return
+  fi
+  awk '
+    { sub(/\r$/, "") }
+    /^[ \t]*"schema":[ \t]*1,?[ \t]*$/ { schema = 1 }
+    /^      "type":[ \t]*"/ { t = $0; sub(/^      "type":[ \t]*"/, "", t); sub(/".*$/, "", t); n++
+      if (t == "closed" || t == "reactivated") last = t }
+    END { if (!schema || !n) print "unreadable"; else if (last == "closed") print "closed"; else print "active" }
+  ' "$rec" 2>/dev/null || echo unreadable
+}
+
 # task_ids <markdown> [cycle]: task ids from the first column of task tables. With a cycle
 # (bug work plans): cycle 1 → the "## Tasks" section, cycle n → "### Cycle n".
 task_ids() {
@@ -217,6 +237,17 @@ dev_bugs() {
       emit ono-mobile-dev-plugin "bug $key" "analysis started, no work plan yet" "/analyze-bug $key" "$d"; continue
     fi
     m="$(fm "$plan")"; st="$(get "$m" status)"; cyc="$(get "$m" fix_cycle)"; acyc="$(get "$m" approved_cycle)"
+    # dev plugin 0.9.5: the bug's lifecycle record. Closed (cancelled / abandoned / superseded) work
+    # is never offered as a continuation; a record that vanished or can't be read is a stop
+    case "$(lifecycle "$d" "$m")" in
+      closed) continue ;;
+      missing)
+        emit ono-mobile-dev-plugin "bug $key" "stopped — its lifecycle record (bug-disposition.json) is gone" \
+          "your step — restore it from git, then /analyze-bug $key checks it (never recreate it by hand)" "$plan"; continue ;;
+      unreadable)
+        emit ono-mobile-dev-plugin "bug $key" "stopped — its lifecycle record can't be read" \
+          "/analyze-bug $key — it reports what's wrong (never edit the record by hand)" "${d}bug-disposition.json"; continue ;;
+    esac
     case "$cyc" in ''|*[!0-9]*) cyc=1 ;; esac
     # dev plugin ≥ 0.7.4 scaffolds the plan right after the routing confirmation: a cycle-1 draft
     # with no task rows yet is an analysis in progress (routing kept), not a plan awaiting approval

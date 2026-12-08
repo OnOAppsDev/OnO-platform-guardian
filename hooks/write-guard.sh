@@ -96,6 +96,73 @@ esac
 case "$file" in /*) ;; *) file="$cwd/$file" ;; esac
 case "$file" in "$HOME"/.claude/*) exit 0 ;; esac   # Claude's own memory, plans, settings
 
+# dev plugin 0.9.5 (guardian-integration.md § 11 B): a bug's lifecycle record and approval snapshots
+# are written only by the plugin's helpers, and a Bug Work Plan's approval fields only by
+# work-approval.ts / bug-transition.ts — on every branch. Claude writes a new plan (status: draft)
+# and edits its body; it never adds, changes or removes these lines.
+helper_only="[platform-guardian] Blocked: this is written only by the dev plugin's own helpers (Ono rule — the approval and lifecycle record must match what the employee approved)."
+# the match ignores case (macOS / Windows disks do) and `..` / `.` segments (Windows paths are already
+# converted above); only paths that mention bugs/ or ono-locks/ pay for it
+lcfile=""
+case "$file" in *[Bb][Uu][Gg][Ss]/*|*[Oo][Nn][Oo]-[Ll][Oo][Cc][Kk][Ss]/*)
+  lcfile="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]' | sed -e ':a' -e 's#/\./#/#;ta' -e ':b' -e 's#/[^/]*/\.\./#/#;tb')" ;;
+esac
+case "$lcfile" in
+  */docs/bugs/*/bug-disposition.json|*/docs/bugs/*/approvals/*|*/docs/bugs/*/unapproved/*|*/.git/ono-locks/*)
+    deny "$helper_only
+Don't write, fix or delete it. If a check failed or a record looks wrong, report the dev plugin's outcome to the employee and follow its route (\`/analyze-bug <key>\` shows the bug's state; a missing record is restored from git). Lifecycle decisions go through \`bug-transition.ts\` after the employee chooses them." ;;
+  */docs/bugs/*/bug-work-plan.md)
+    # the plan's protected lines before and after this change — the edit applied to the real file
+    # (Edit / MultiEdit: each old_string → new_string, once and everywhere; both must keep them)
+    verdict="$(printf '%s' "$payload" | awk -v tool="$tool" -v path="$file" '
+      function prot(t,   n, i, a, out, l) {
+        n = split(t, a, "\n"); out = ""
+        for (i = 1; i <= n; i++) { l = a[i]; sub(/\r$/, "", l); sub(/[ \t]+$/, "", l)
+          if (l ~ /^(status|approved_[A-Za-z_]*|lifecycle_record)[ \t]*:/ || l ~ /^\*\*(Replan decided by|History integrity):\*\*/) out = out l "\n" }
+        return out
+      }
+      function repl(t, o, nw, all,   i, out) {
+        if (o == "") return t
+        out = ""
+        while ((i = index(t, o)) > 0) { out = out substr(t, 1, i - 1) nw; t = substr(t, i + length(o)); if (!all) break }
+        return out t
+      }
+      { buf = buf $0 "\n" }
+      END {
+        s = buf; ne = 0; content = ""; hascontent = 0
+        while (match(s, /"[A-Za-z_]+"[ \t\r\n]*:[ \t\r\n]*"/)) {
+          k = substr(s, RSTART + 1, RLENGTH); sub(/".*/, "", k)
+          s = substr(s, RSTART + RLENGTH); v = ""
+          while (length(s) > 0) {
+            c = substr(s, 1, 1)
+            if (c == "\\") { e = substr(s, 2, 1)
+              if (e == "n") v = v "\n"; else if (e == "t") v = v "\t"; else if (e == "r") v = v "\r"
+              else if (e == "u") { v = v "?"; s = substr(s, 5) } else v = v e
+              s = substr(s, 3); continue }
+            if (c == "\"") { s = substr(s, 2); break }
+            v = v c; s = substr(s, 2)
+          }
+          if (k == "old_string") { ne++; olds[ne] = v } else if (k == "new_string") news[ne] = v
+          else if (k == "content") { content = v; hascontent = 1 }
+        }
+        cur = ""; exists = 0
+        while ((getline l < path) > 0) { cur = cur l "\n"; exists = 1 }
+        before = prot(cur)
+        if (tool == "Write") {
+          after = prot(content)
+          if (!exists) { n = split(after, a, "\n"); ok = 1
+            for (i = 1; i <= n; i++) if (a[i] != "" && a[i] !~ /^status[ \t]*:[ \t]*draft$/) ok = 0
+            print (ok ? "same" : "changed"); exit }
+          print (before == after ? "same" : "changed"); exit
+        }
+        one = cur; all = cur
+        for (i = 1; i <= ne; i++) { one = repl(one, olds[i], news[i], 0); all = repl(all, olds[i], news[i], 1) }
+        print ((prot(one) == before && prot(all) == before) ? "same" : "changed")
+      }')"
+    [ "$verdict" = changed ] && deny "$helper_only
+This edit adds, changes or removes the Bug Work Plan's \`status\`, \`approved_*\` or \`lifecycle_record\` field, or its \`**Replan decided by:**\` / \`**History integrity:**\` line. Leave those lines exactly as they are and edit only the plan's content. Approval is the employee's answer to the plugin's own question, recorded by \`work-approval.ts approve … --fingerprint\`; lifecycle changes by \`bug-transition.ts apply\`." ;;
+esac
+
 # the nearest existing folder of the file → its repository (the file may not exist yet)
 d="${file%/*}"; [ -n "$d" ] || d=/
 while [ ! -d "$d" ] && [ "$d" != "/" ]; do d="${d%/*}"; [ -n "$d" ] || d=/; done

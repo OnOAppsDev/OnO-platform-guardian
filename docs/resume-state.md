@@ -44,6 +44,9 @@ Task ids: first column of TB tables matching `^([A-Za-z]+[0-9]+|C[1-9][0-9]*-T[1
 
 | State | Next |
 |---|---|
+| `bug-disposition.json` (0.9.5): last `closed` / `reactivated` event is `closed` (cancelled, abandoned, superseded) | — not listed: closed work is never offered as a continuation |
+| no record, but the plan's `lifecycle_record` marker or HEAD says it existed | stopped — your step: restore it from git, then `/analyze-bug <key>` |
+| a record with no `"schema": 1` or no events | stopped — `/analyze-bug <key>` reports what's wrong |
 | no `bug-work-plan.md` | `/analyze-bug <key>` |
 | plan not `approved`, or `approved_cycle ≠ fix_cycle` | `/analyze-bug <key>` (resumes at the approval, which is the employee's) |
 | a cycle task not complete (`docs/tasks/bugs/<key>.task-state.json`) | `/implement-task bug:<key> <task>` — cycle 1 = `## Tasks`, cycle n = `### Cycle n` |

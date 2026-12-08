@@ -201,6 +201,51 @@ git -C "$R" remote set-head origin staging >/dev/null 2>&1
 CLAUDE_PROJECT_DIR="$R" PG_ONBOARDING=off "$SS" </dev/null >/dev/null 2>&1
 eq "session start, central uncertain → cache dropped" "$(check)" ok
 
+# ---------- dev plugin 0.9.5: lifecycle records and plan approval fields (every branch) ----------
+fresh; git -C "$R" switch -q -c fix/b-1
+P="$R/docs/bugs/B-1/bug-work-plan.md"; mkdir -p "${P%/*}"
+printf -- '---\nbug_key: B-1\nfix_cycle: 1\nstatus: approved\napproved_by: dana\napproved_cycle: 1\nlifecycle_record: sha256:aa\n---\n\n## Observed\nx\n\n### Cycle 2\n**Replan decided by:** dana\n' >"$P"
+wgj() { # wgj NAME WANT JSON-tool_input [tool]
+  local payload; payload="$(jq -cn --arg t "${4:-Edit}" --arg d "$R" --argjson i "$3" '{hook_event_name:"PreToolUse",session_id:"s",tool_name:$t,cwd:$d,tool_input:$i}')"
+  OUT="$(printf '%s' "$payload" | "$WG" 2>"$WORK/err")"
+  local got=none; [ -s "$WORK/err" ] && got=stderr
+  [ -n "$OUT" ] && printf "%s" "$OUT" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null 2>&1 && got=deny
+  eq "$1" "$got" "$2"
+}
+wg Write "$R/docs/bugs/B-1/bug-disposition.json";        eq "write the lifecycle record → deny" "$DEC" deny
+wg Edit "docs/bugs/B-1/approvals/ab12.md";               eq "edit an approval snapshot (relative) → deny" "$DEC" deny
+wg Write "$R/docs/bugs/B-1/unapproved/ab12.md";          eq "write unapproved/ → deny" "$DEC" deny
+wg Write "$R/.git/ono-locks/B-1.lock";                   eq "write a lifecycle lock → deny" "$DEC" deny
+wg Write "$R/sub/docs/bugs/B-1/bug-disposition.json";    eq "nested project folder → deny" "$DEC" deny
+wg Write "$R/src/approvals/Approvals.kt";                eq "an app's own approvals/ code → none" "$DEC" none
+wgj "flip status approved → draft" deny "$(jq -cn --arg p "$P" '{file_path:$p, old_string:"fix_cycle: 1\nstatus: approved", new_string:"fix_cycle: 1\nstatus: draft"}')"
+# independent review 2026-12-08: edits that start mid-line, replace_all, path spellings
+wgj "mid-line: \"approved\" → \"draft\" (first match is the status line)" deny "$(jq -cn --arg p "$P" '{file_path:$p, old_string:"approved", new_string:"draft"}')"
+wgj "mid-line replace_all ': approved' → ': draft'" deny "$(jq -cn --arg p "$P" '{file_path:$p, old_string:": approved", new_string:": draft", replace_all:true}')"
+wgj "MultiEdit mid-line flip" deny "$(jq -cn --arg p "$P" '{file_path:$p, edits:[{old_string:"x", new_string:"y"},{old_string:"tus: appr", new_string:"tus: unappr"}]}')" MultiEdit
+wgj "mid-line on approved_by value" deny "$(jq -cn --arg p "$P" '{file_path:$p, old_string:"by: dana", new_string:"by: tom"}')"
+wgj "an old_string the file doesn't have → none (the edit fails anyway)" none "$(jq -cn --arg p "$P" '{file_path:$p, old_string:"nothing like this", new_string:"status: approved"}')"
+wg Write "$R/docs/x/../bugs/B-1/approvals/a.json";       eq "../ in the path → deny" "$DEC" deny
+wg Write "$R/./docs/bugs/./B-1/bug-disposition.json";   eq "./ in the path → deny" "$DEC" deny
+wg Write "$R/Docs/Bugs/B-1/Bug-Disposition.json";        eq "other case (case-insensitive disk) → deny" "$DEC" deny
+[ -f "$R/Docs/Bugs/B-1/Bug-Work-Plan.md" ] &&   # a case-insensitive disk (macOS, Windows) only
+wgj "plan in other case, flip status → deny" deny "$(jq -cn --arg p "$R/Docs/Bugs/B-1/Bug-Work-Plan.md" '{file_path:$p, old_string:"status: approved", new_string:"status: draft"}')"
+wgj "add approved_by" deny "$(jq -cn --arg p "$P" '{file_path:$p, old_string:"status: approved\n", new_string:"status: approved\napproved_by: claude\n"}')"
+wgj "remove lifecycle_record" deny "$(jq -cn --arg p "$P" '{file_path:$p, old_string:"lifecycle_record: sha256:aa\n---", new_string:"---"}')"
+wgj "change Replan decided by" deny "$(jq -cn --arg p "$P" '{file_path:$p, old_string:"**Replan decided by:** dana", new_string:"**Replan decided by:** tom"}')"
+wgj "body edit → none" none "$(jq -cn --arg p "$P" '{file_path:$p, old_string:"## Observed\nx", new_string:"## Observed\ny"}')"
+wgj "body edit with status as unchanged context → none" none "$(jq -cn --arg p "$P" '{file_path:$p, old_string:"status: approved\napproved_by: dana\napproved_cycle: 1\nlifecycle_record: sha256:aa\n---\n\n## Observed\nx", new_string:"status: approved\napproved_by: dana\napproved_cycle: 1\nlifecycle_record: sha256:aa\n---\n\n## Observed\nz"}')"
+wgj "MultiEdit, one edit flips status → deny" deny "$(jq -cn --arg p "$P" '{file_path:$p, edits:[{old_string:"x", new_string:"y"},{old_string:"status: approved", new_string:"status: draft"}]}')" MultiEdit
+wgj "MultiEdit body only → none" none "$(jq -cn --arg p "$P" '{file_path:$p, edits:[{old_string:"x", new_string:"y"}]}')" MultiEdit
+wgj "Write, approval lines kept → none" none "$(jq -cn --arg p "$P" --arg c "$(sed 's/^x$/new body/' "$P")" '{file_path:$p, content:$c}')" Write
+wgj "Write, status changed → deny" deny "$(jq -cn --arg p "$P" --arg c "$(sed 's/^status: approved/status: draft/' "$P")" '{file_path:$p, content:$c}')" Write
+wgj "Write a CRLF copy, lines kept → none" none "$(jq -cn --arg p "$P" --arg c "$(sed 's/$/\r/' "$P")" '{file_path:$p, content:$c}')" Write
+N9="$R/docs/bugs/B-9/bug-work-plan.md"
+wgj "new plan, status: draft → none" none "$(jq -cn --arg p "$N9" '{file_path:$p, content:"---\nbug_key: B-9\nfix_cycle: 1\nstatus: draft\n---\n# plan\n"}')" Write
+wgj "new plan, no status → none" none "$(jq -cn --arg p "$N9" '{file_path:$p, content:"# plan\n"}')" Write
+wgj "new plan born approved → deny" deny "$(jq -cn --arg p "$N9" '{file_path:$p, content:"---\nstatus: approved\napproved_by: x\n---\n"}')" Write
+wgj "a feature doc's status isn't this guard's → none" none "$(jq -cn --arg p "$R/docs/login-DD.md" '{file_path:$p, old_string:"status: draft", new_string:"status: approved"}')"
+
 echo
 echo "protected-branch.sh + write-guard.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
