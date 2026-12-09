@@ -26,6 +26,8 @@
 #     the employee confirms the exact call (operation, --by, --reason) in a permission prompt — only a
 #     human answers it. In a mode where Claude Code shows no prompt (auto, bypassPermissions, dontAsk
 #     — hook input permission_mode) → deny: no click, no decision. Stop operations are never asked.
+#     The prompt names what the call decides, read by scripts/helper-call.awk the way the helper
+#     reads its arguments; two decisions in one command → deny (0.9.1).
 #   - removing / overwriting a bug's lifecycle record, approval snapshots or lifecycle locks through
 #     Bash (rm, mv, sed -i, > …) → deny; they are the plugin helpers' alone.
 #   - a `git commit` in a repo with bug lifecycle records (docs/bugs/*/bug-disposition.json, or a plan
@@ -33,7 +35,9 @@
 #     (CLOSED_WORK_STAGED, BUG_DISPOSITION_*, …), an older plugin that doesn't answer the commit
 #     question, or no answer at all → deny (fail closed). A commit that stages on its own (-a, paths,
 #     `git add … && git commit`) → deny: stage first, then commit alone, so the check sees the index.
-#     Repos without lifecycle records never run it (nothing to enforce, no delay).
+#     Repos without lifecycle records never run it (nothing to enforce, no delay). The check has its
+#     own deadline (PG_COMMIT_CHECK_BUDGET, 50 s from the hook's start; hooks.json allows 60): out of
+#     time → deny, never an unchecked commit (0.9.1).
 # Fails open: anything it can't parse → no output, exit 0 (the lifecycle checks above fail closed).
 # Never writes stderr.
 #
@@ -55,6 +59,16 @@ allowlist="${PG_ALLOWLIST:-${CLAUDE_PLUGIN_ROOT:-$here/..}/routing/committed-art
 
 nl='
 '
+t0=$SECONDS # the hook's own clock (SECONDS can come in from the environment)
+kids() { # PID → its child PIDs; `ps -ef` (UID PID PPID …, also Git Bash) where there is no pgrep
+  if command -v pgrep >/dev/null 2>&1; then pgrep -P "$1" 2>/dev/null
+  else ps -ef 2>/dev/null | awk -v p="$1" '$3 == p { print $2 }'; fi
+}
+kill_tree() { # PID → TERM it and its descendants (the plugin's node runs two levels down)
+  local c
+  for c in $(kids "$1"); do kill_tree "$c"; done
+  kill -TERM "$1" 2>/dev/null
+}
 
 # json_str KEY [ANCHOR] → unescaped value of the first "KEY":"…" (after ANCHOR, if given).
 json_str() {
@@ -126,8 +140,28 @@ elif sc lifecycle-lock recover; then helper="recover a bug's lifecycle lock (lif
 fi
 helper_why=""
 if [ -n "$helper" ]; then
-  arg() { printf '%s' "$cmd" | sed -nE "s/.*--$1(=|[[:space:]]+)(\"([^\"]*)\"|'([^']*)'|([^[:space:]]+)).*/\3\4\5/p" | head -n 1; }
-  by="$(arg by)"; reason="$(arg reason)"; work="$(printf '%s' "$cmd" | grep -Eo 'bug:[A-Za-z0-9._-]+' | head -n 1)"
+  # Read the call the way the helper reads its own arguments (scripts/helper-call.awk): only the
+  # simple command that holds it, so --reason text or another command can't put words in the prompt.
+  call="$(printf '%s' "$cmd" | awk -f "$here/../scripts/helper-call.awk" 2>/dev/null)"
+  f() { printf '%s\n' "$call" | awk -F '\t' -v k="$1" '$1 == k { sub(/^[^\t]*\t/, ""); print; exit }'; }
+  calls="$(f calls)"; readable=""
+  [ "${calls:-0}" -eq 1 ] && [ -z "$(f dynamic)" ] && readable=1
+  by=""; reason=""; work=""; detail=""; tok=""
+  if [ -n "$readable" ]; then
+    by="$(f by)"; reason="$(f reason)"; work="$(f work)"
+    case "$(f script)" in # the call that was read, not the first pattern that matched
+      bug-transition) helper="apply a bug lifecycle decision (bug-transition.ts apply)" ;;
+      work-approval) helper="record a plan approval (work-approval.ts approve)" ;;
+      edit-approval) helper="record a code-edit approval for a fix cycle or task (edit-approval.ts approve / expand)" ;;
+      qa-handoff-gate) helper="approve the QA handoff (qa-handoff-gate.ts approve)" ;;
+      lifecycle-lock) helper="recover a bug's lifecycle lock (lifecycle-lock.ts recover)" ;;
+    esac
+  fi
+  if [ "${calls:-0}" -gt 1 ]; then
+    emit deny "[platform-guardian] Blocked: one command holds ${calls} decisions (approve / apply / expand / recover), and one click would answer them all.
+Each decision is the employee's, on its own. Run them one at a time, each as its own command."
+    exit 0
+  fi
   mode="$(json_str permission_mode)"
   case "$mode" in
     ''|default|acceptEdits|plan) ;;
@@ -135,8 +169,22 @@ if [ -n "$helper" ]; then
 Tell the employee in one line: switch to the normal permission mode (Shift+Tab) and answer the plugin's question again, or run the command themselves by typing it with \`!\` in front. Never retry it on your own."
        exit 0 ;;
   esac
+  if [ -n "$readable" ]; then
+    add() { [ -n "$2" ] && detail="$detail${detail:+ · }$1: $2"; return 0; }
+    add transition "$(f transition)"; add "superseded by / transferred to" "$(f to)"
+    add files "$(f files)"; add plan "$(f plan)"; add task "$(f task)"; add file "$(f file)"
+    add boundary "$(f boundary)"; add trigger "$(f trigger)"; add "Major findings accepted" "$(f ack)"
+    tok="$(f token)"
+    case "$tok" in sha256:????????????*) tok="$(printf '%.19s' "$tok")…" ;; esac
+  fi
   helper_why="
-• ${helper}${work:+ for $work} — as \"${by:-?}\"${reason:+, reason: \"$reason\"}. Approve only if YOU just chose this exact option and that is your name. \"Continue\" or \"yes\" to something else is not this decision."
+• ${helper}${work:+ for $work} — as \"${by:-?}\"${reason:+, reason: \"$reason\"}.${detail:+
+  Exactly: $detail — check it matches what you just chose.}${tok:+
+  Plugin check token: $tok (the plugin verifies it; nothing for you to compare).}"
+  [ -n "$readable" ] || helper_why="$helper_why
+  ⚠️ Guardian couldn't read this call exactly (built from variables, wrapped, or quoted oddly) — read the command below before you choose."
+  helper_why="$helper_why
+  Approve only if YOU just chose this exact option and that is your name. \"Continue\" or \"yes\" to something else is not this decision."
 fi
 case "$cmd" in *git*) ;; *)
   [ -n "$helper_why" ] && emit ask "[platform-guardian] Claude wants to:$helper_why
@@ -449,7 +497,26 @@ staged_check() { # TOPLEVEL → "OK<TAB><first warning or nothing>" (commit may 
     printf 'X\t%s' "this command stages files itself (git add / rm / mv before the commit, or commit -a / -i / -o / paths), so the dev plugin's commit check can't see what the commit will carry.
 Stage first (\`git add <paths>\` — explicit paths), then run \`git commit -m \"…\"\` as its own command, without -a or paths."; return
   fi
-  out="$(cd "$top" && "$here/../scripts/dev-plugin.sh" readiness --boundary staged 2>/dev/null)"
+  # Own deadline, inside the hook's (hooks.json 60 s): when Claude Code's timeout fires, it runs the
+  # commit unchecked. Out of time → deny with a way forward (0.9.1). One watchdog timer, as git-status.sh.
+  # Budget: at most 50 s, so the answer's parse (node -e, 1–3 s on Windows) still fits in the 60 s.
+  local budget=${PG_COMMIT_CHECK_BUDGET:-50} left tmp pid dog
+  case "$budget" in ''|*[!0-9]*) budget=50 ;; esac
+  [ "$budget" -le 50 ] || budget=50
+  left=$(( budget - (SECONDS - t0) )); [ "$left" -ge 1 ] || left=1
+  tmp="$(mktemp "${TMPDIR:-/tmp}/pg-boundary.XXXXXX" 2>/dev/null)" || { printf 'X\t%s' "the dev plugin's commit check couldn't start (no temp file)."; return; }
+  ( cd "$top" && exec "$here/../scripts/dev-plugin.sh" readiness --boundary staged ) </dev/null >"$tmp" 2>/dev/null &
+  pid=$!
+  ( sleep "$left"; : >"$tmp.late"; kill_tree "$pid" ) >/dev/null 2>&1 &
+  dog=$!
+  wait "$pid" 2>/dev/null
+  kill_tree "$dog"; wait "$dog" 2>/dev/null
+  out="$(cat "$tmp")"; rm -f "$tmp"
+  if [ -f "$tmp.late" ]; then
+    rm -f "$tmp.late"
+    printf 'X\t%s' "the dev plugin's commit check didn't finish in time (${left} s), so nothing was committed — an unchecked commit is never let through.
+Tell the employee in one line, then retry the same \`git commit\` once. If it times out again: the repo or the machine is slow right now — close other heavy work and try again, or report it (\`platform-guardian:report-bug\`). Never commit another way to get around it."; return
+  fi
   case "$out" in
     *'"guardian"'*'dev-plugin-not-installed'*)
       printf 'X\t%s' "the dev plugin (ono-mobile-dev-plugin) isn't installed or enabled, so the commit can't be checked against the bugs' lifecycle. Install or enable it (\`/plugin\`), then \`/reload-plugins\`, and commit again."; return ;;

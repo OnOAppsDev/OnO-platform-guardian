@@ -1,0 +1,109 @@
+# helper-call.awk — reads a Bash command (stdin) the way the dev plugin's decision helpers read their
+# arguments, so the permission prompt names exactly what the call decides (0.9.1, from Yagil's 0.9.5
+# review). Used by hooks/pre-tool-use.sh. POSIX awk (BSD, mawk, gawk): no gensub, no arrays of arrays.
+#
+# The command is split into words the way the shell would (quotes, backslashes, `\`+newline) and
+# into simple commands at ; & | newline > < ( ). A word whose last path part is one of the helper
+# scripts starts a helper call; its arguments are the words after it in the same simple command.
+# Each helper is read like its own CLI (0.9.5 source):
+#   bug-transition, qa-handoff-gate  positionals + `--flag value` / `--flag=value`, last one wins
+#                                    (qa-handoff-gate: every --ack-major kept)
+#   work-approval, lifecycle-lock    args[0] = command, args[1] = path / work; flags: first exact
+#                                    `--flag`, value = the next word (`--flag=value` isn't read)
+#   edit-approval                    as above; work = args[1] unless it starts with --
+#
+# Output, one "key<TAB>value" per line:
+#   calls  <n>   state-changing helper calls found (apply / approve / expand / recover)
+#   then, for the first such call only: script, cmd, transition, work, plan, to, files, file,
+#   boundary, trigger, task, ack (space-separated), by, reason, token, and
+#   dynamic 1 when its simple command holds $ ` * ? outside single quotes (values may change at run
+#   time) or the quotes don't close — the caller then shows no values at all.
+
+function flush() {
+  if (intok) { nt++; tok[nt] = cur; tseg[nt] = seg }
+  cur = ""; intok = 0
+}
+function clean(v) { gsub(/[\t\r\n]+/, " ", v); return v }
+function out(k, v) { if (v != "") printf "%s\t%s\n", k, clean(v) }
+# first exact --name in a[1..m]: its next word
+function first(name,    i) {
+  for (i = 1; i <= m; i++) if (a[i] == "--" name) return (i < m ? a[i + 1] : "")
+  return ""
+}
+
+BEGIN { seg = 0; nt = 0; cur = ""; intok = 0; s = "" }
+{ s = s $0 "\n" }
+END {
+  n = length(s); q = ""
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (q == "'") { if (c == "'") q = ""; else cur = cur c; continue }
+    if (q == "\"") {
+      if (c == "\\" && i < n) {
+        d = substr(s, i + 1, 1)
+        if (d == "\"" || d == "\\" || d == "$" || d == "`") { cur = cur d; i++; continue }
+        if (d == "\n") { i++; continue }
+      }
+      if (c == "\"") { q = ""; continue }
+      if (c == "$" || c == "`") dyn[seg] = 1
+      cur = cur c; continue
+    }
+    if (c == "\\") { d = substr(s, i + 1, 1); i++; if (d != "\n") { cur = cur d; intok = 1 }; continue }
+    if (c == "'" || c == "\"") { q = c; intok = 1; continue }
+    if (c == " " || c == "\t") { flush(); continue }
+    if (c == ";" || c == "&" || c == "|" || c == "\n" || c == ">" || c == "<" || c == "(" || c == ")") { flush(); seg++; continue }
+    if (c == "$" || c == "`" || c == "*" || c == "?") dyn[seg] = 1
+    cur = cur c; intok = 1
+  }
+  flush()
+  if (q != "") dyn[seg] = 1
+
+  calls = 0; found = 0
+  for (t = 1; t <= nt; t++) {
+    b = tolower(tok[t]); sub(/.*[\/\\]/, "", b); sub(/\.ts$/, "", b)
+    if (b != "bug-transition" && b != "work-approval" && b != "edit-approval" && b != "qa-handoff-gate" && b != "lifecycle-lock") continue
+    m = 0; split("", a)
+    for (u = t + 1; u <= nt && tseg[u] == tseg[t]; u++) a[++m] = tok[u]
+    # positionals + flags, style A (bug-transition, qa-handoff-gate)
+    np = 0; split("", pos); split("", fl); acks = ""
+    if (b == "bug-transition" || b == "qa-handoff-gate") {
+      for (i = 1; i <= m; i++) {
+        if (a[i] ~ /^--[a-z-]+(=|$)/) {
+          name = substr(a[i], 3); eq = index(name, "=")
+          if (eq) { val = substr(name, eq + 1); name = substr(name, 1, eq - 1) }
+          else { val = (i < m ? a[i + 1] : ""); i++ }
+          if (b == "qa-handoff-gate" && name == "ack-major") acks = acks (acks == "" ? "" : " ") val
+          else fl[name] = val
+        } else pos[++np] = a[i]
+      }
+      sc = tolower(pos[1])
+    } else sc = tolower(a[1])
+    mut = (b == "bug-transition" && sc == "apply") || (b == "work-approval" && sc == "approve") ||
+          (b == "edit-approval" && (sc == "approve" || sc == "expand")) ||
+          (b == "qa-handoff-gate" && sc == "approve") || (b == "lifecycle-lock" && sc == "recover")
+    if (!mut) continue
+    calls++
+    if (found) continue
+    found = 1
+    print "script\t" b
+    if (dyn[tseg[t]]) { print "dynamic\t1"; continue }
+    if (b == "bug-transition") {
+      out("cmd", pos[1]); out("transition", pos[2]); out("work", pos[3])
+      out("to", fl["to"]); out("files", fl["files"]); out("file", fl["file"])
+      out("boundary", fl["boundary"]); out("trigger", fl["trigger"])
+      out("by", fl["by"]); out("reason", fl["reason"]); out("token", fl["expect"])
+    } else if (b == "qa-handoff-gate") {
+      out("cmd", pos[1]); out("work", pos[2]); out("ack", acks)
+      out("by", fl["by"]); out("reason", fl["reason"])
+    } else if (b == "work-approval") {
+      out("cmd", a[1]); out("plan", a[2]); out("by", first("by")); out("token", first("fingerprint"))
+    } else if (b == "lifecycle-lock") {
+      out("cmd", a[1]); out("work", a[2]); out("token", first("expect"))
+    } else {
+      out("cmd", a[1]); if (substr(a[2], 1, 2) != "--") out("work", a[2])
+      out("task", first("task")); out("file", first("file"))
+      out("by", first("by")); out("reason", first("reason"))
+    }
+  }
+  print "calls\t" calls
+}
