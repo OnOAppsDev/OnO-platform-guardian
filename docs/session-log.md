@@ -2,14 +2,14 @@
 
 ---
 
-## Session 27 — 2026-12-09 — Dev 0.9.5 merged; Guardian 0.9.1 released, 0.9.2 (plugin-root call form) in PR #69
+## Session 27 — 2026-12-09 — Dev 0.9.5 merged; Guardian 0.9.1 and 0.9.2 released
 
 - Yagil's final 0.9.5 RC (`d2af711`) was merged by Tom before the planned Windows session (the "RC, do not merge" title was missed). Checked after the merge: only version stamps since `0006862`, `tests/dev-plugin-integration.sh` 13/13, check-routes 0/0. Kept it (a revert would be another release to everyone); Windows moves to a post-release check.
 - 0.9.1 (PR #68, tag + release): `verifiedAgainst` 0.9.5; the commit check has its own deadline (denies, never an unchecked commit); the approval prompt's "Exactly:" line via `scripts/helper-call.awk`, read the way each helper parses its args, values only for a plain call; one decision per command; decisions with an unseen subcommand are asked (were silent in 0.9.0); closer saves chat-only open questions (Boris). Three independent reviews each found real gaps — all fixed, 226 → 290 checks, mutation-checked.
-- Right after release: the dev plugin's own commands write `"${CLAUDE_PLUGIN_ROOT}/scripts/…"`, which 0.9.1 reads as "can't read" → warning instead of values on every real call. Fix = 0.9.2, PR #69 (299 checks), **waiting for Tom's merge OK**.
-- Boris's open-questions proposal → Yagil for 0.9.6 (backlog). Emails to Yagil, Boris, Ekaterina final in `~/Downloads/2026-12-09-email-*.md` (shown in chat); send after #69 merges.
+- Right after release: the dev plugin's own commands write `"${CLAUDE_PLUGIN_ROOT}/scripts/…"`, which 0.9.1 reads as "can't read" → warning instead of values on every real call. Fix = 0.9.2 (PR #69, tag + release, 299 checks).
+- Boris's open-questions proposal → Yagil for 0.9.6 (backlog). Emails to Yagil, Boris, Ekaterina final in `~/Downloads/2026-12-09-email-*.md` (shown in chat), ready to send.
 - **Process improvement:** test a feature that reads another plugin's calls against that plugin's documented call form (its command files), not only hand-written test calls — memory `test-real-call-forms`.
-- **Next session:** merge #69 → tag v0.9.2 → send the three emails; Ekaterina's Windows results; DEV-16 contracts when Yagil sends them.
+- **Next session:** Ekaterina's Windows results (8 steps); Yagil's reply + DEV-16 contracts; Boris's proposal forwarded to Yagil if not done.
 
 ---
 
