@@ -64,11 +64,12 @@ kids() { # PID → its child PIDs; `ps -ef` (UID PID PPID …, also Git Bash) wh
   if command -v pgrep >/dev/null 2>&1; then pgrep -P "$1" 2>/dev/null
   else ps -ef 2>/dev/null | awk -v p="$1" '$3 == p { print $2 }'; fi
 }
-kill_tree() { # PID → TERM it and its descendants (the plugin's node runs two levels down)
+tree() { # PID → it and all its descendants (the plugin's node runs two levels down)
   local c
-  for c in $(kids "$1"); do kill_tree "$c"; done
-  kill -TERM "$1" 2>/dev/null
+  for c in $(kids "$1"); do tree "$c"; done
+  echo "$1"
 }
+kill_tree() { kill -TERM $(tree "$1") 2>/dev/null; }
 
 # json_str KEY [ANCHOR] → unescaped value of the first "KEY":"…" (after ANCHOR, if given).
 json_str() {
@@ -131,31 +132,44 @@ fi
 # state-changing helpers: the employee's own click, on the exact call. The subcommand is the first
 # argument after the script (the plugin's documented form); variables, globs and xargs can't be read.
 helper=""
+describe() { # helper script name → what the employee is asked to decide
+  case "$1" in
+    bug-transition) helper="apply a bug lifecycle decision (bug-transition.ts apply)" ;;
+    work-approval) helper="record a plan approval (work-approval.ts approve)" ;;
+    edit-approval) helper="record a code-edit approval for a fix cycle or task (edit-approval.ts approve / expand)" ;;
+    qa-handoff-gate) helper="approve the QA handoff (qa-handoff-gate.ts approve)" ;;
+    lifecycle-lock) helper="recover a bug's lifecycle lock (lifecycle-lock.ts recover)" ;;
+  esac
+}
+dec='(bug-transition(\.ts)?["'"'"']?[[:space:]]+["'"'"']?apply|work-approval(\.ts)?["'"'"']?[[:space:]]+["'"'"']?approve|edit-approval(\.ts)?["'"'"']?[[:space:]]+["'"'"']?(approve|expand)|qa-handoff-gate(\.ts)?["'"'"']?[[:space:]]+["'"'"']?approve|lifecycle-lock(\.ts)?["'"'"']?[[:space:]]+["'"'"']?recover)(["'"'"']|[^[:alnum:]_-]|$)'
 sc() { has "$1(\.ts)?[\"']?[[:space:]]+[\"']?($2)([\"']|[^[:alnum:]_-]|\$)"; }
-if sc bug-transition apply; then helper="apply a bug lifecycle decision (bug-transition.ts apply)"
-elif sc work-approval approve; then helper="record a plan approval (work-approval.ts approve)"
-elif sc edit-approval 'approve|expand'; then helper="record a code-edit approval for a fix cycle or task (edit-approval.ts approve / expand)"
-elif sc qa-handoff-gate approve; then helper="approve the QA handoff (qa-handoff-gate.ts approve)"
-elif sc lifecycle-lock recover; then helper="recover a bug's lifecycle lock (lifecycle-lock.ts recover)"
+if sc bug-transition apply; then describe bug-transition
+elif sc work-approval approve; then describe work-approval
+elif sc edit-approval 'approve|expand'; then describe edit-approval
+elif sc qa-handoff-gate approve; then describe qa-handoff-gate
+elif sc lifecycle-lock recover; then describe lifecycle-lock
+fi
+# Read the call the way the helper reads its own arguments (scripts/helper-call.awk): only the
+# simple command that holds it, so --reason text or another command can't put words in the prompt.
+# It also finds calls the pattern above misses (a flag before the subcommand, a'pply, ap\<newline>ply).
+call=""; calls=0
+if has '(bug-transition|work-approval|edit-approval|qa-handoff-gate|lifecycle-lock)'; then
+  call="$(printf '%s' "$cmd" | awk -f "$here/../scripts/helper-call.awk" 2>/dev/null)"
+  calls="$(printf '%s\n' "$call" | awk -F '\t' '$1 == "calls" { print $2 + 0; exit }')"
+  [ -n "$helper" ] || [ "${calls:-0}" -lt 1 ] || describe "$(printf '%s\n' "$call" | awk -F '\t' '$1 == "script" { print $2; exit }')"
 fi
 helper_why=""
 if [ -n "$helper" ]; then
-  # Read the call the way the helper reads its own arguments (scripts/helper-call.awk): only the
-  # simple command that holds it, so --reason text or another command can't put words in the prompt.
-  call="$(printf '%s' "$cmd" | awk -f "$here/../scripts/helper-call.awk" 2>/dev/null)"
   f() { printf '%s\n' "$call" | awk -F '\t' -v k="$1" '$1 == k { sub(/^[^\t]*\t/, ""); print; exit }'; }
-  calls="$(f calls)"; readable=""
-  [ "${calls:-0}" -eq 1 ] && [ -z "$(f dynamic)" ] && readable=1
+  # decisions in the raw text too: one inside bash -c '…', eval or a here-doc is no word of its own
+  raw="$(printf '%s\n' "$flat" | grep -Eo "$dec" | wc -l | tr -d ' ')"
+  [ "${raw:-0}" -gt "${calls:-0}" ] && calls=$raw
+  readable=""
+  [ "${calls:-0}" -eq 1 ] && [ -z "$(f dynamic)" ] && [ -n "$(f script)" ] && readable=1
   by=""; reason=""; work=""; detail=""; tok=""
   if [ -n "$readable" ]; then
     by="$(f by)"; reason="$(f reason)"; work="$(f work)"
-    case "$(f script)" in # the call that was read, not the first pattern that matched
-      bug-transition) helper="apply a bug lifecycle decision (bug-transition.ts apply)" ;;
-      work-approval) helper="record a plan approval (work-approval.ts approve)" ;;
-      edit-approval) helper="record a code-edit approval for a fix cycle or task (edit-approval.ts approve / expand)" ;;
-      qa-handoff-gate) helper="approve the QA handoff (qa-handoff-gate.ts approve)" ;;
-      lifecycle-lock) helper="recover a bug's lifecycle lock (lifecycle-lock.ts recover)" ;;
-    esac
+    describe "$(f script)" # the call that was read, not the first pattern that matched
   fi
   if [ "${calls:-0}" -gt 1 ]; then
     emit deny "[platform-guardian] Blocked: one command holds ${calls} decisions (approve / apply / expand / recover), and one click would answer them all.
@@ -502,20 +516,22 @@ Stage first (\`git add <paths>\` — explicit paths), then run \`git commit -m \
   # Budget: at most 50 s, so the answer's parse (node -e, 1–3 s on Windows) still fits in the 60 s.
   local budget=${PG_COMMIT_CHECK_BUDGET:-50} left tmp pid dog
   case "$budget" in ''|*[!0-9]*) budget=50 ;; esac
-  [ "$budget" -le 50 ] || budget=50
+  budget=$((10#$budget)); [ "$budget" -le 50 ] || budget=50
   left=$(( budget - (SECONDS - t0) )); [ "$left" -ge 1 ] || left=1
   tmp="$(mktemp "${TMPDIR:-/tmp}/pg-boundary.XXXXXX" 2>/dev/null)" || { printf 'X\t%s' "the dev plugin's commit check couldn't start (no temp file)."; return; }
   ( cd "$top" && exec "$here/../scripts/dev-plugin.sh" readiness --boundary staged ) </dev/null >"$tmp" 2>/dev/null &
   pid=$!
-  ( sleep "$left"; : >"$tmp.late"; kill_tree "$pid" ) >/dev/null 2>&1 &
+  # Out of time: list the tree first (its parents die on TERM), TERM it, then KILL what's left.
+  ( sleep "$left"; : >"$tmp.late"; t="$(tree "$pid")"; kill -TERM $t; sleep 1; kill -KILL $t ) >/dev/null 2>&1 &
   dog=$!
   wait "$pid" 2>/dev/null
-  kill_tree "$dog"; wait "$dog" 2>/dev/null
+  [ -f "$tmp.late" ] || kill_tree "$dog"   # on time: stop the watchdog; late: let it finish the KILL
+  wait "$dog" 2>/dev/null
   out="$(cat "$tmp")"; rm -f "$tmp"
   if [ -f "$tmp.late" ]; then
     rm -f "$tmp.late"
     printf 'X\t%s' "the dev plugin's commit check didn't finish in time (${left} s), so nothing was committed — an unchecked commit is never let through.
-Tell the employee in one line, then retry the same \`git commit\` once. If it times out again: the repo or the machine is slow right now — close other heavy work and try again, or report it (\`platform-guardian:report-bug\`). Never commit another way to get around it."; return
+Tell the employee in one line, then retry the same \`git commit\` once. If it times out again: the repo or the machine is slow right now — close other heavy work and try again, or report it (\`platform-guardian:report-bug\`). Don't commit another way yourself."; return
   fi
   case "$out" in
     *'"guardian"'*'dev-plugin-not-installed'*)

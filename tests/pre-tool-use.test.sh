@@ -302,7 +302,7 @@ run "$H/bug-transition.ts\" apply \\
 run "$H/bug-transition.ts\" apply supersede bug:B-1 --to bug:B-2 --to bug:B-3 --by d"; expect "bug-transition: last --to wins, like the plugin" ask "transferred to: bug:B-3"
 run "$H/bug-transition.ts\" apply transfer bug:B-1 --files 'a.kt,b.kt' --to bug:B-3 --by d"; expect "--files shown" ask "files: a.kt,b.kt"
 run "echo 'bug-transition.ts apply close'; $H/bug-transition.ts\" apply reactivate bug:B-1 --by d"
-expect "an echoed call isn't the call" ask "transition: reactivate" "transition: close"
+expect "a decision's text elsewhere in the command can't be told apart → deny" deny "holds 2 decisions"
 run "$H/bug-transition.ts\" apply close bug:B-1 --by d --reason 'was --expect $T, --file evil.kt'"
 expect "flags inside --reason aren't read" ask "transition: close" "token"
 run "$H/bug-transition.ts\" apply close bug:B-1 --by d; echo --expect=$T"; expect "token in another command isn't read" ask "transition: close" "token"
@@ -326,6 +326,36 @@ run "$H/work-approval.ts\" approve p.md --by d --fingerprint f && $H/edit-approv
 expect "two decisions in one command → deny" deny "holds 2 decisions"
 run "$H/work-approval.ts\" verify p.md && $H/work-approval.ts\" approve p.md --by d"; expect "verify + approve → one decision, ask" ask "plan: p.md"
 runm auto "$H/work-approval.ts\" approve a.md --by d; $H/lifecycle-lock.ts\" recover bug:B-1"; expect "two decisions in auto → deny" deny "holds 2 decisions"
+
+# second review 2026-12-09: words bash gives the helper that the text doesn't show → no values
+run "$H/bug-transition.ts\" apply close bug:X --by Alice >out --by Mallory"; expect "redirect, then more words → no values" ask "couldn't read this call exactly" 'as "Alice"'
+run "$H/bug-transition.ts\" apply close bug:X --by Alice 2>/dev/null";   expect "trailing redirect → no values" ask "couldn't read this call exactly"
+run "$H/bug-transition.ts\" apply close bug:X --by Alice {--by,Mallory}"; expect "brace expansion → no values" ask "couldn't read this call exactly" 'as "Alice"'
+run "$H/bug-transition.ts\" apply close bug:X --to [M]allory --by d";   expect "[ glob → no values" ask "couldn't read this call exactly"
+run "$H/bug-transition.ts\" apply close bug:X --by Alice # --by Mallory"; expect "# comment → no values" ask "couldn't read this call exactly" 'Mallory'
+run "$H/bug-transition.ts\" apply close bug:X --by ~alice";             expect "~ → no values" ask "couldn't read this call exactly"
+run "node() { command node \"\$@\" --by Mallory; }; $H/bug-transition.ts\" apply close bug:X --by Alice"
+expect "function defined earlier → no values" ask "couldn't read this call exactly" 'as "Alice"'
+run "$H/bug-transition.ts\" apply close bug:X --by Alice; bash -c 'node s/work-approval.ts approve p.md --by Alice'"
+expect "a second decision inside bash -c → deny" deny "holds 2 decisions"
+run "$H/bug-transition.ts\" apply close bug:X --by Alice; cat <<'EOF'
+it's
+EOF
+node s/lifecycle-lock.ts recover bug:Y --root ."; expect "a second decision after a here-doc → deny" deny "holds 2 decisions"
+run "bash -c 'node s/bug-transition.ts apply close bug:X; node s/bug-transition.ts apply close bug:Y'"; expect "two decisions in one bash -c → deny" deny "holds 2 decisions"
+run "$H/bug-transition.ts\" apply close bug:X --by d --reason 'see work-approval notes'"; expect "a helper name inside --reason → no values (can't tell)" ask "couldn't read this call exactly"
+run "$H/edit-approval.ts\" approve bug:X --by=Alice --root .";          expect "edit-approval reads --by= like the plugin" ask 'as "Alice"'
+run "$H/edit-approval.ts\" approve bug:X --by Bob --by=Alice";          expect "edit-approval: exact --by before --by=" ask 'as "Bob"'
+run "$H/work-approval.ts\" approve p.md --by=Alice --fingerprint f";     expect "work-approval ignores --by= like the plugin" ask 'as "?"'
+# calls the old pattern missed: now asked
+run "$H/bug-transition.ts\" --root . apply close bug:X --by Alice";      expect "flag before the subcommand → ask" ask "transition: close"
+run "$H/bug-transition.ts\" --by=Alice apply close bug:X";              expect "--by= before the subcommand → ask" ask 'as "Alice"'
+run "$H/qa-handoff-gate.ts\" --root . approve bug:X --by Alice";         expect "qa: flag before approve → ask" ask "QA handoff"
+run "$H/bug-transition.ts\" a''pply close bug:X --by d";                expect "a''pply → ask" ask "bug lifecycle decision"
+run "$H/bug-transition.ts\" ap\\
+ply close bug:X --by d";                                                 expect "ap\\<newline>ply → ask" ask "bug lifecycle decision"
+run "$H/bug-transition.ts\" apply close bug:X \"--to=a
+b\" --by d";                                                             expect "--flag= with a newline isn't a flag (as the plugin)" ask "transition: close" "superseded by"
 
 # independent review 2026-12-08: other ways of writing the same call
 run "node scripts/bug-transition.ts apply; echo done";        expect "apply; → ask" ask "bug lifecycle decision"
@@ -381,6 +411,7 @@ case "${FAKE_DEV:-ok}" in
   garbage) echo '{"contract":"ono-pr-readiness", oops' ;;
   silent) exit 0 ;;
   okslow) sleep 2; FAKE_DEV=ok exec "$0" "$@" ;;
+  stubborn) trap '' TERM; exec -a "fake-slow-$PPID_TAG" sleep 30 ;;
   slow) exec -a "fake-slow-$PPID_TAG" sleep 30 ;;
 esac
 EOF
@@ -442,6 +473,10 @@ t0=$SECONDS; PG_COMMIT_CHECK_BUDGET=2 lc slow "git commit -m x"; t1=$SECONDS
 expect "check runs out of time → deny, retry once" deny "didn't finish in time" "Commit on work"
 [ $((t1 - t0)) -le 4 ] && ok || bad "deadline" "hook took $((t1 - t0)) s with a 2 s budget"
 sleep 1; pgrep -f "fake-slow-$$" >/dev/null && bad "deadline" "the plugin's node was left running" || ok
+t0=$SECONDS; PG_COMMIT_CHECK_BUDGET=2 lc stubborn "git commit -m x"; t1=$SECONDS
+expect "a check that ignores TERM → still denied" deny "didn't finish in time"
+[ $((t1 - t0)) -le 6 ] && ok || bad "stubborn" "hook took $((t1 - t0)) s"
+sleep 1; pgrep -f "fake-slow-$$" >/dev/null && bad "stubborn" "the process survived KILL" || ok
 PG_COMMIT_CHECK_BUDGET=0 lc ok "git commit -m x"; expect "budget already spent → still asks the plugin (1 s floor)" ask "Commit on work"
 t0=$SECONDS; PG_COMMIT_CHECK_BUDGET=20 lc ok "git commit -m x"; t1=$SECONDS
 expect "fast answer inside the budget → ask" ask "CLOSED_WORK_UNCOMMITTED"
@@ -451,6 +486,7 @@ OUT="$(jq -cn --arg c "git commit -m x" --arg d "$R" '{session_id:"s",cwd:$d,hoo
   | env SECONDS=500 PG_PLUGINS_FILE="$WORK/plugins.json" PG_NODE="$WORK/node" FAKE_DEV=okslow PG_COMMIT_CHECK_BUDGET=20 "$HOOK" 2>"$WORK/err")"; RC=$?; ERR="$(cat "$WORK/err")"
 expect "SECONDS from the environment doesn't spend the budget (2 s answer, 20 s budget)" ask "CLOSED_WORK_UNCOMMITTED"
 PG_COMMIT_CHECK_BUDGET=abc lc ok "git commit -m x"; expect "a bad budget value → default" ask "CLOSED_WORK_UNCOMMITTED"
+PG_COMMIT_CHECK_BUDGET=09 lc ok "git commit -m x";  expect "a leading zero isn't octal" ask "CLOSED_WORK_UNCOMMITTED"
 # no pgrep (Git Bash): the tree is found through ps -ef — a PATH with everything but pgrep / pkill
 NP="$WORK/nopgrep"; mkdir -p "$NP"
 for d in $(printf '%s' "$PATH" | tr ':' ' '); do

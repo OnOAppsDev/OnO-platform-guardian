@@ -10,24 +10,38 @@
 #                                    (qa-handoff-gate: every --ack-major kept)
 #   work-approval, lifecycle-lock    args[0] = command, args[1] = path / work; flags: first exact
 #                                    `--flag`, value = the next word (`--flag=value` isn't read)
-#   edit-approval                    as above; work = args[1] unless it starts with --
+#   edit-approval                    as above, then the first `--flag=value`; work = args[1] unless
+#                                    it starts with --
 #
 # Output, one "key<TAB>value" per line:
 #   calls  <n>   state-changing helper calls found (apply / approve / expand / recover)
 #   then, for the first such call only: script, cmd, transition, work, plan, to, files, file,
 #   boundary, trigger, task, ack (space-separated), by, reason, token, and
-#   dynamic 1 when its simple command holds $ ` * ? outside single quotes (values may change at run
-#   time) or the quotes don't close — the caller then shows no values at all.
+#   dynamic 1 when the words the helper gets may differ from the text (the caller then shows no
+#   values): anywhere in the command $ ` (expansions, functions), { [ * ? (brace / glob), a word
+#   starting with ~ or # (home, comment), quotes that don't close; a redirection < > in the helper's
+#   own simple command (bash reads words after it); or a helper name in the text that isn't a word
+#   of its own (inside bash -c '…', eval, a here-doc) — something is hidden.
 
 function flush() {
   if (intok) { nt++; tok[nt] = cur; tseg[nt] = seg }
   cur = ""; intok = 0
 }
+# helper-name words in the whole command (counted once, before the calls are read)
+function nhelpers(    t, b, k) {
+  k = 0
+  for (t = 1; t <= nt; t++) {
+    b = tolower(tok[t]); sub(/.*[\/\\]/, "", b); sub(/\.ts$/, "", b)
+    if (b == "bug-transition" || b == "work-approval" || b == "edit-approval" || b == "qa-handoff-gate" || b == "lifecycle-lock") k++
+  }
+  return k
+}
 function clean(v) { gsub(/[\t\r\n]+/, " ", v); return v }
 function out(k, v) { if (v != "") printf "%s\t%s\n", k, clean(v) }
-# first exact --name in a[1..m]: its next word
-function first(name,    i) {
+# first exact --name in a[1..m]: its next word; eq=1 (edit-approval): else the first --name=value
+function first(name, eq,    i) {
   for (i = 1; i <= m; i++) if (a[i] == "--" name) return (i < m ? a[i + 1] : "")
+  if (eq) for (i = 1; i <= m; i++) if (index(a[i], "--" name "=") == 1) return substr(a[i], length(name) + 4)
   return ""
 }
 
@@ -45,18 +59,23 @@ END {
         if (d == "\n") { i++; continue }
       }
       if (c == "\"") { q = ""; continue }
-      if (c == "$" || c == "`") dyn[seg] = 1
+      if (c == "$" || c == "`") dyn = 1
       cur = cur c; continue
     }
     if (c == "\\") { d = substr(s, i + 1, 1); i++; if (d != "\n") { cur = cur d; intok = 1 }; continue }
     if (c == "'" || c == "\"") { q = c; intok = 1; continue }
+    if (!intok && (c == "#" || c == "~")) dyn = 1
     if (c == " " || c == "\t") { flush(); continue }
-    if (c == ";" || c == "&" || c == "|" || c == "\n" || c == ">" || c == "<" || c == "(" || c == ")") { flush(); seg++; continue }
-    if (c == "$" || c == "`" || c == "*" || c == "?") dyn[seg] = 1
+    if (c == ">" || c == "<") { flush(); redir[seg] = 1; continue }
+    if (c == ";" || c == "&" || c == "|" || c == "\n" || c == "(" || c == ")") { flush(); seg++; continue }
+    if (c == "$" || c == "`" || c == "*" || c == "?" || c == "{" || c == "[") dyn = 1
     cur = cur c; intok = 1
   }
   flush()
-  if (q != "") dyn[seg] = 1
+  if (q != "") dyn = 1
+  # every helper name in the text must be a word of its own, or a call is hidden in a string
+  low = tolower(s); named = 0
+  while (match(low, /(bug-transition|work-approval|edit-approval|qa-handoff-gate|lifecycle-lock)/)) { named++; low = substr(low, RSTART + RLENGTH) }
 
   calls = 0; found = 0
   for (t = 1; t <= nt; t++) {
@@ -68,7 +87,7 @@ END {
     np = 0; split("", pos); split("", fl); acks = ""
     if (b == "bug-transition" || b == "qa-handoff-gate") {
       for (i = 1; i <= m; i++) {
-        if (a[i] ~ /^--[a-z-]+(=|$)/) {
+        if (a[i] ~ /^--[a-z-]+(=|$)/ && index(a[i], "\n") == 0) {
           name = substr(a[i], 3); eq = index(name, "=")
           if (eq) { val = substr(name, eq + 1); name = substr(name, 1, eq - 1) }
           else { val = (i < m ? a[i + 1] : ""); i++ }
@@ -86,7 +105,7 @@ END {
     if (found) continue
     found = 1
     print "script\t" b
-    if (dyn[tseg[t]]) { print "dynamic\t1"; continue }
+    if (dyn || redir[tseg[t]] || named > nhelpers()) { print "dynamic\t1"; continue }
     if (b == "bug-transition") {
       out("cmd", pos[1]); out("transition", pos[2]); out("work", pos[3])
       out("to", fl["to"]); out("files", fl["files"]); out("file", fl["file"])
@@ -101,8 +120,8 @@ END {
       out("cmd", a[1]); out("work", a[2]); out("token", first("expect"))
     } else {
       out("cmd", a[1]); if (substr(a[2], 1, 2) != "--") out("work", a[2])
-      out("task", first("task")); out("file", first("file"))
-      out("by", first("by")); out("reason", first("reason"))
+      out("task", first("task", 1)); out("file", first("file", 1))
+      out("by", first("by", 1)); out("reason", first("reason", 1))
     }
   }
   print "calls\t" calls
