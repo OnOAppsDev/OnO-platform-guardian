@@ -157,6 +157,10 @@ if has '(bug-transition|work-approval|edit-approval|qa-handoff-gate|lifecycle-lo
   call="$(printf '%s' "$cmd" | awk -f "$here/../scripts/helper-call.awk" 2>/dev/null)"
   calls="$(printf '%s\n' "$call" | awk -F '\t' '$1 == "calls" { print $2 + 0; exit }')"
   [ -n "$helper" ] || [ "${calls:-0}" -lt 1 ] || describe "$(printf '%s\n' "$call" | awk -F '\t' '$1 == "script" { print $2; exit }')"
+  # a helper whose subcommand Guardian can't see ($'apply', "$@", xargs, a glob in its name): treat
+  # it as a decision — asked with the warning, denied where no prompt shows
+  [ -n "$helper" ] || [ -z "$(printf '%s\n' "$call" | awk -F '\t' '$1 == "unsure"')" ] ||
+    helper="run a dev plugin helper whose subcommand Guardian can't see (it may apply / approve / expand / recover)"
 fi
 helper_why=""
 if [ -n "$helper" ]; then
@@ -166,6 +170,8 @@ if [ -n "$helper" ]; then
   [ "${raw:-0}" -gt "${calls:-0}" ] && calls=$raw
   readable=""
   [ "${calls:-0}" -eq 1 ] && [ -z "$(f dynamic)" ] && [ -n "$(f script)" ] && readable=1
+  # json_str drops \r and turns \b \f into letters; bash hands the helper the real characters
+  printf '%s' "$payload" | grep -Eq '(^|[^\\])(\\\\)*\\([bfr]|u00[01])' && readable=""
   by=""; reason=""; work=""; detail=""; tok=""
   if [ -n "$readable" ]; then
     by="$(f by)"; reason="$(f reason)"; work="$(f work)"

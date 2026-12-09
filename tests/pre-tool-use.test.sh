@@ -355,7 +355,28 @@ run "$H/bug-transition.ts\" a''pply close bug:X --by d";                expect "
 run "$H/bug-transition.ts\" ap\\
 ply close bug:X --by d";                                                 expect "ap\\<newline>ply → ask" ask "bug lifecycle decision"
 run "$H/bug-transition.ts\" apply close bug:X \"--to=a
-b\" --by d";                                                             expect "--flag= with a newline isn't a flag (as the plugin)" ask "transition: close" "superseded by"
+b\" --by d";                                                             expect "a newline inside a --flag= word → no values" ask "couldn't read this call exactly" "superseded by"
+
+# third review 2026-12-09: control characters, and subcommands Guardian can't see
+CR="$(printf '\r')"; FF="$(printf '\f')"; BS="$(printf '\b')"
+run "node scripts/bug-transition.ts apply close bug:X --by Tom --x$CR --by Mallory"; expect "CR in a word → no values" ask "couldn't read this call exactly" 'as "Tom"'
+run "node scripts/bug-transition.ts apply close bug:X --by Tom --x$FF --by Mallory"; expect "form feed → no values" ask "couldn't read this call exactly" 'as "Tom"'
+run "node scripts/work-approval.ts approve p.md --by$CR Tom --by Mallory";          expect "work-approval --by<CR> → no values" ask "couldn't read this call exactly" 'as "Tom"'
+run "node scripts/bug-transition.ts apply close bug:X --by To${BS}m";               expect "backspace → no values" ask "couldn't read this call exactly" "Tobm"
+run "node scripts/bug-transition.ts apply close bug:X --by 'Tom
+Mallory'";                                                                       expect "newline inside a value → no values" ask "couldn't read this call exactly" "Tom Mallory"
+run "node scripts/bug-transition.ts \$'apply' close bug:X --by Tom";               expect "\$'apply' → asked with the warning" ask "subcommand Guardian can't see"
+runm bypassPermissions "node scripts/bug-transition.ts \$'apply' close bug:X --by Tom"; expect "\$'apply' in bypass → deny" deny "bypassPermissions"
+run "node scripts/bug-transition.ts \${x:-apply} close bug:X";                     expect "\${x:-apply} → ask" ask "couldn't read this call exactly"
+run "node scripts/bug-transition*.ts apply close bug:X";                            expect "glob in the script name → ask" ask "couldn't read this call exactly"
+run "node \"\$(echo scripts/bug-transition.ts)\" apply close bug:X";               expect "\$(…) script name → ask" ask "couldn't read this call exactly"
+run "echo apply close bug:X --by Tom | xargs node scripts/bug-transition.ts";      expect "xargs → ask" ask "subcommand Guardian can't see"
+run "f(){ node scripts/bug-transition.ts \"\$@\"; }; f apply close bug:X --by Tom"; expect "function with \"\$@\" → ask" ask "couldn't read this call exactly"
+OUT=""; RC=0; ERR=""
+case "$(printf 'node s/bug-transition.ts apply close bug:X --by Tom --x\r --by M' | awk -f "$HERE/../scripts/helper-call.awk")" in
+  *"dynamic	1"*) ok ;; *) bad "helper-call.awk alone: CR → dynamic" "not dynamic" ;; esac
+run "node scripts/bug-transition.ts preview close \"\$BUG\"";                      expect "read-only call with a variable → none" none
+run "node scripts/lifecycle-lock.ts status bug:\$K --root .";                      expect "lock status with a variable → none" none
 
 # independent review 2026-12-08: other ways of writing the same call
 run "node scripts/bug-transition.ts apply; echo done";        expect "apply; → ask" ask "bug lifecycle decision"
