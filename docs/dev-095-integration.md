@@ -84,8 +84,8 @@ Answer to Yagil's "Dev Plugin 0.9.5 — Platform Guardian Integration Contract &
 
 - A developer's own `git commit` in the terminal is outside every hook (the contract says so too). The PR boundary still catches it.
 - Writes by other programs (an IDE, a script) and `git checkout <older commit> -- <record>` aren't blocked; the plugin's hash chain detects a broken or rolled-back record.
-- A helper call whose script name is in a variable, a glob or `xargs` can't be read by a pattern — no prompt. Claude's normal form (`node "<path>/scripts/bug-transition.ts" apply …`) is read, also across line breaks, `;`, `|`, quotes and case.
-- If Claude Code's hook timeout (30 s) fires, it treats it as a non-blocking error: the commit gets the normal permission flow without the staged check. The check takes ~2 s on a small repo; unlikely, not impossible on a very large one.
-- Two Bash calls run in parallel can change the index between the check and the commit.
+- A helper call whose script name is in a variable, a glob or `xargs` can't be read by a pattern — no prompt (Yagil's 0.9.5 review: kept as a limit; refusing every such command would block normal ones). Claude's normal form (`node "<path>/scripts/bug-transition.ts" apply …`) is read, also across line breaks, `;`, `|`, quotes and case.
+- ~~Hook timeout lets the commit through unchecked~~ — fixed in 0.9.1: the check has its own deadline (50 s from the hook's start, `PG_COMMIT_CHECK_BUDGET`) inside the hook's 60 s; out of time → the commit is denied with "retry once". Left: if the hook itself is killed before that (machine frozen), Claude Code still treats it as a non-blocking error.
+- Two Bash calls run in parallel can change the index between the check and the commit (kept as a limit: a hook can't make check + commit atomic; the PR boundary still checks the result).
 - `permission_mode` values are read from the hook input; a future mode name fails closed (deny).
 - An independent review (2026-12-08) found 6 groups of bypasses / false blocks before release; all fixed and tested (CHANGELOG 0.9.0).

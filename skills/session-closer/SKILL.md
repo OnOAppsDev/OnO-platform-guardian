@@ -138,6 +138,14 @@ Work in progress → skip this step entirely. Their commits stay on this compute
 
 If something in Guardian, an Ono plugin or Claude Code misbehaved this session and no bug report was written yet, offer it once before the log: "🐞 Earlier ‹what broke›. Want a bug report for Tom first? (type **report**)" — yes → `platform-guardian:report-bug`, then continue here.
 
+### 5c. Open questions raised in the chat?
+
+Questions that came up this session only in the conversation (for product, design, a vendor, release, or a team decision — "does the banner show offline?", "who owns the retry limit?") are gone after `/clear`. If there are any that aren't written down yet, list them in one short message and offer once: "❓ These came up and aren't saved anywhere yet: ‹1–5 short lines›. Save them? (yes / skip)".
+
+- **yes**, and the feature already has a questions file the team keeps (e.g. `docs/‹feature›-open-questions.md`) → add them there in its own format, with what each blocks if it was said ("needed before DD", "rollout"). It's a team document for the next commit; the dev plugin doesn't define it yet, so staging it gets a confirm prompt — expected.
+- **yes**, and there is no such file → put them in the session-log entry's **Open questions** line (step 6). Don't create a new questions file and don't add them to a Feature Analysis, Design Doc or plan: those belong to the dev plugin's flow, and an edit can void an approval.
+- **skip** → nothing.
+
 ### 6. Write the session-log entry (local, never in git)
 
 ```bash
@@ -146,6 +154,7 @@ If something in Guardian, an Ono plugin or Claude Code misbehaved this session a
 - **Where we stopped:** ‹the exact point, e.g. "validation done, API call not started"›
 - **Next step:** ‹the first thing to do next session›
 - **Git:** ‹branch› · ‹in progress: "not committed" / "checkpoint commit" — or finished: pushed + PR link› · pre-PR: ‹N 🔴 / M 🟠 (from the readiness check), "not required", or "not yet — work in progress"›
+- **Open questions:** ‹only when step 5c put them here: one per "; ", with who answers and what it blocks if known›
 EOF
 ```
 
