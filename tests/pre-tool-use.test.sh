@@ -378,6 +378,23 @@ case "$(printf 'node s/bug-transition.ts apply close bug:X --by Tom --x\r --by M
 run "node scripts/bug-transition.ts preview close \"\$BUG\"";                      expect "read-only call with a variable → none" none
 run "node scripts/lifecycle-lock.ts status bug:\$K --root .";                      expect "lock status with a variable → none" none
 
+# 0.9.2: the dev plugin's documented call form ("${CLAUDE_PLUGIN_ROOT}/scripts/…", 0.9.5 commands)
+P='node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts'
+run "$P/bug-transition.ts\" apply close bug:B-1 --root \"/w/app\" --expect \"$T\" --by \"Dana Levi\" --reason \"duplicate\""
+expect "plugin form: bug-transition values shown" ask 'for bug:B-1 — as "Dana Levi", reason: "duplicate".' "couldn't read"
+expect "plugin form: transition + token" ask "Exactly: transition: close —"
+run "$P/work-approval.ts\" approve \"/w/app/docs/bugs/B-1/bug-work-plan.md\" --by \"Dana\" --fingerprint \"$T\""
+expect "plugin form: work-approval" ask "plan: /w/app/docs/bugs/B-1/bug-work-plan.md —" "couldn't read"
+run "$P/edit-approval.ts\" expand bug:B-1 --root \"/w/app\" --file \"src/a.kt\" --task T2 --reason \"needed\" --by \"Dana\""
+expect "plugin form: edit-approval expand" ask "task: T2 · file: src/a.kt —" "couldn't read"
+run "$P/qa-handoff-gate.ts\" approve bug:B-1 --root \"/w/app\" --report \"/w/r.md\" --by \"Dana\" --ack-major M1"
+expect "plugin form: qa-handoff-gate" ask "Major findings accepted: M1 —" "couldn't read"
+run "$P/lifecycle-lock.ts\" recover bug:B-1 --root \"/w/app\" --expect \"$T\""
+expect "plugin form: lifecycle-lock" ask "for bug:B-1" "couldn't read"
+run "node \$CLAUDE_PLUGIN_ROOT/scripts/bug-transition.ts apply close bug:B-1 --by d"; expect "unbraced \$CLAUDE_PLUGIN_ROOT" ask "transition: close" "couldn't read"
+run "node \$CLAUDE_PLUGIN_ROOTX/scripts/bug-transition.ts apply close bug:B-1 --by d"; expect "another variable → still no values" ask "couldn't read this call exactly"
+run "$P/bug-transition.ts\" apply close bug:B-1 --by \"\$USER\""; expect "plugin root + another \$ → no values" ask "couldn't read this call exactly"
+
 # independent review 2026-12-08: other ways of writing the same call
 run "node scripts/bug-transition.ts apply; echo done";        expect "apply; → ask" ask "bug lifecycle decision"
 run "node scripts/bug-transition.ts apply|| true";            expect "apply|| → ask" ask

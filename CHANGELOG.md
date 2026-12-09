@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.2] — 2026-12-09
+
+**The approval prompt's "Exactly:" line works with the dev plugin's own call form.**
+
+- 0.9.1 showed values only for a "plain" call and treated any `$` as unreadable — but the dev plugin's commands write every decision helper as `node --no-warnings "${CLAUDE_PLUGIN_ROOT}/scripts/<helper>.ts" …`. When that reaches the Bash command unexpanded, 0.9.1 showed the "couldn't read this call exactly" warning instead of the values on every real call (safe, but the new line never appeared). Found right after the 0.9.1 release, by checking the plugin's command files rather than hand-written test calls.
+- `scripts/helper-call.awk` now reads `${CLAUDE_PLUGIN_ROOT}` / `$CLAUDE_PLUGIN_ROOT` as part of the script path: it only says where the script lives; the words the helper gets don't depend on it. Any other `$` still means no values.
+- Tests: `pre-tool-use.test.sh` 290 → 299 — every decision helper in the exact form the dev plugin 0.9.5 commands use, the unbraced form, a longer variable name, and the plugin root next to another variable.
+
 ## [0.9.1] — 2026-12-09
 
 **Verified against Dev Plugin 0.9.5** (PR #70, merged as `2d0f309` = final RC `d2af711`), plus three changes from Yagil's and Boris's reviews.
