@@ -18,7 +18,8 @@
 #   then, for the first such call only: script, cmd, transition, work, plan, to, files, file,
 #   boundary, trigger, task, ack (space-separated), by, reason, token, and
 #   dynamic 1 when the words the helper gets may differ from the text (the caller then shows no
-#   values): anywhere in the command $ ` (expansions, functions), { [ * ? (brace / glob), a word
+#   values): anywhere in the command $ ` (expansions, functions — except ${CLAUDE_PLUGIN_ROOT}, the
+#   dev plugin's own script path), { [ * ? (brace / glob), a word
 #   starting with ~ or # (home, comment), quotes that don't close; a redirection < > in the helper's
 #   own simple command (bash reads words after it); or a helper name in the text that isn't a word
 #   of its own (inside bash -c '…', eval, a here-doc) — something is hidden; a control character.
@@ -38,6 +39,15 @@ function nhelpers(    t, b, k) {
     if (b == "bug-transition" || b == "work-approval" || b == "edit-approval" || b == "qa-handoff-gate" || b == "lifecycle-lock") k++
   }
   return k
+}
+# at s[i]: ${CLAUDE_PLUGIN_ROOT} or $CLAUDE_PLUGIN_ROOT (not a longer name) → its length, else 0.
+# It only says where the plugin's script lives (the dev plugin's documented call form) — the words
+# the helper gets don't depend on it — so it isn't "dynamic".
+function proot(i,    r) {
+  if (substr(s, i, 21) == "${CLAUDE_PLUGIN_ROOT}") return 21
+  r = substr(s, i + 19, 1)
+  if (substr(s, i, 19) == "$CLAUDE_PLUGIN_ROOT" && r !~ /[A-Za-z0-9_]/) return 19
+  return 0
 }
 function clean(v) { gsub(/[\t\r\n]+/, " ", v); return v }
 function out(k, v) { if (v != "") printf "%s\t%s\n", k, clean(v) }
@@ -63,6 +73,7 @@ END {
         if (d == "\n") { i++; continue }
       }
       if (c == "\"") { q = ""; continue }
+      if (c == "$" && (k = proot(i))) { cur = cur substr(s, i, k); i += k - 1; continue }
       if (c == "$" || c == "`") { dyn = 1; wd = 1 }
       cur = cur c; continue
     }
@@ -72,6 +83,7 @@ END {
     if (c == " " || c == "\t") { flush(); continue }
     if (c == ">" || c == "<") { flush(); redir[seg] = 1; continue }
     if (c == ";" || c == "&" || c == "|" || c == "\n" || c == "(" || c == ")") { flush(); seg++; continue }
+    if (c == "$" && (k = proot(i))) { cur = cur substr(s, i, k); i += k - 1; intok = 1; continue }
     if (c == "$" || c == "`" || c == "*" || c == "?" || c == "{" || c == "[") { dyn = 1; wd = 1 }
     cur = cur c; intok = 1
   }
