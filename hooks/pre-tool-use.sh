@@ -24,8 +24,9 @@
 #   - a state-changing lifecycle / approval helper (bug-transition.ts apply, work-approval.ts approve,
 #     edit-approval.ts approve|expand, qa-handoff-gate.ts approve, lifecycle-lock.ts recover) → "ask":
 #     the employee confirms the exact call (operation, --by, --reason) in a permission prompt — only a
-#     human answers it. In a mode where Claude Code shows no prompt (auto, bypassPermissions, dontAsk
-#     — hook input permission_mode) → deny: no click, no decision. Stop operations are never asked.
+#     human answers it, also in auto mode (a hook's "ask" goes to the prompt there, not to the
+#     classifier — 0.9.3). In a mode where Claude Code shows no prompt (bypassPermissions, dontAsk,
+#     unknown — hook input permission_mode) → deny: no click, no decision. Stop operations are never asked.
 #     The prompt names what the call decides, read by scripts/helper-call.awk the way the helper
 #     reads its arguments; two decisions in one command → deny (0.9.1).
 #   - removing / overwriting a bug's lifecycle record, approval snapshots or lifecycle locks through
@@ -183,10 +184,11 @@ Each decision is the employee's, on its own. Run them one at a time, each as its
     exit 0
   fi
   mode="$(json_str permission_mode)"
+  # auto mode shows a hook's "ask" as a prompt; the classifier doesn't decide it (0.9.3)
   case "$mode" in
-    ''|default|acceptEdits|plan) ;;
+    ''|default|acceptEdits|plan|auto) ;;
     *) emit deny "[platform-guardian] Blocked: Claude wants to ${helper}${work:+ for $work}. That is the employee's decision, confirmed with their own click — and in \`$mode\` mode Claude Code shows no permission prompt.
-Tell the employee in one line: switch to the normal permission mode (Shift+Tab) and answer the plugin's question again, or run the command themselves by typing it with \`!\` in front. Never retry it on your own."
+Tell the employee in one line: switch to normal or auto mode (Shift+Tab) and answer the plugin's question again, or run the command themselves by typing it with \`!\` in front. Never retry it on your own."
        exit 0 ;;
   esac
   if [ -n "$readable" ]; then

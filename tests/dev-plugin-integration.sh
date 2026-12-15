@@ -97,7 +97,8 @@ git -C "$F" reset -q
 
 # the decision prompt and the record rules
 is "bug-transition apply → the employee's click" "$(hook "node $DP/scripts/bug-transition.ts apply reactivate bug:BUG-44 --root . --expect t --by dana --reason 'needed after all'")" "ask | "
-is "bug-transition apply in auto mode → denied" "$(hook "node $DP/scripts/bug-transition.ts apply reactivate bug:BUG-44 --expect t --by dana" auto)" "deny | "
+is "bug-transition apply in auto mode → the employee's click" "$(hook "node $DP/scripts/bug-transition.ts apply reactivate bug:BUG-44 --expect t --by dana" auto)" "ask | "
+is "bug-transition apply in bypass mode → denied" "$(hook "node $DP/scripts/bug-transition.ts apply reactivate bug:BUG-44 --expect t --by dana" bypassPermissions)" "deny | "
 is "rm the lifecycle record → denied" "$(hook 'rm docs/bugs/BUG-44/bug-disposition.json')" "deny | "
 wg="$(jq -cn --arg d "$F" --arg p "$F/docs/bugs/BUG-44/bug-disposition.json" '{tool_name:"Write",cwd:$d,tool_input:{file_path:$p,content:"{}"}}' | "$G/hooks/write-guard.sh")"
 is "Write the lifecycle record → denied" "$wg" '"deny"'
