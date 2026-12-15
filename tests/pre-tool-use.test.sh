@@ -267,7 +267,14 @@ run "bash -c 'node x/bug-transition.ts apply close bug:B-1 --by d'"; expect "wra
 runm default "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "default mode → ask" ask
 runm acceptEdits "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "acceptEdits → ask" ask
 runm plan "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "plan mode → ask" ask
-runm auto "$H/bug-transition.ts\" apply close bug:B-1 --by d"; expect "auto mode → deny (no prompt shown)" deny "in \`auto\` mode"
+runm auto "$H/bug-transition.ts\" apply close bug:B-1 --by d"; expect "auto mode → ask (the prompt shows there)" ask 'bug:B-1 — as "d"'
+runm auto "$H/work-approval.ts\" approve p.md --by \"Raz Cohen\" --fingerprint f"; expect "auto mode plan approval → ask, no mode switch" ask 'as "Raz Cohen"'
+case "$OUT" in *Shift+Tab*|*"switch to"*) bad "auto ask" "still tells the employee to switch modes" ;; *) ok ;; esac
+runm auto "$H/edit-approval.ts\" expand bug:B-1 --by d --path a.kt"; expect "auto mode code-edit expand → ask" ask "code-edit approval"
+runm bypassPermissions "$H/edit-approval.ts\" approve bug:B-1 --by d"; expect "bypass deny names normal or auto mode" deny "switch to normal or auto mode"
+runm auto "$H/qa-handoff-gate.ts\" approve bug:B-1 --by d";       expect "auto mode QA handoff → ask" ask "QA handoff"
+runm auto "$H/lifecycle-lock.ts\" recover bug:B-1 --expect abc";  expect "auto mode lock recovery → ask" ask "lifecycle lock"
+runm auto "node scripts/bug-transition.ts \$'apply' close bug:X --by Tom"; expect "auto mode unreadable subcommand → ask with warning" ask "couldn't read this call exactly"
 runm bypassPermissions "$H/work-approval.ts\" approve p.md --by d"; expect "bypassPermissions → deny" deny "bypassPermissions"
 runm dontAsk "$H/lifecycle-lock.ts\" recover bug:B-1 --expect x"; expect "dontAsk → deny" deny
 runm someFutureMode "$H/work-approval.ts\" approve p.md --by d"; expect "unknown mode → deny (fail closed)" deny
@@ -404,7 +411,7 @@ run "node scripts/bug-transition.ts 'apply' close bug:B-1";   expect "'apply' �
 run "node \"\$P/scripts/bug-transition.ts\" \\
   apply close bug:B-1 --by d";                                expect "backslash line break → ask" ask
 run "node scripts/BUG-TRANSITION.ts APPLY close";             expect "upper case (case-insensitive disk) → ask" ask
-runm auto "node scripts/bug-transition.ts apply; echo";       expect "apply; in auto → deny" deny
+runm auto "node scripts/bug-transition.ts apply; echo";       expect "apply; in auto → ask" ask
 runm auto "node x/bug-transition.ts preview close bug:B-1 --reason 'then apply it'"; expect "'apply' in a preview's reason → none" none
 
 # --- dev plugin 0.9.5: lifecycle records aren't removed or rewritten through Bash ----------------

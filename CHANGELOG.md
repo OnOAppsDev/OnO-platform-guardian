@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.3] — 2026-12-15
+
+**Approvals no longer ask you to leave auto mode.**
+
+- Since 0.9.0, when Claude recorded a dev-plugin decision (plan approval, code-edit approval or expand, replan / close / other lifecycle decision, QA handoff approval, lock recovery) in **auto** mode, Guardian blocked it and told the employee to switch to the normal mode (Shift+Tab) or run the command with `!` — at every decision, several times per bug (reported by Raz and others, 2026-12-15). That rested on a wrong assumption: Claude Code's hooks docs ("PreToolUse `ask` decisions in auto mode") say a hook's `"ask"` in auto mode goes to the permission prompt and the classifier doesn't decide it.
+- Now auto mode gets the same confirmation prompt as the normal mode: one click, no mode switch. The protection is unchanged — the employee's own click is still the proof, and Claude can't answer the prompt.
+- Still refused where no prompt can show: `bypassPermissions`, `dontAsk` and unknown modes. The message there now says "switch to normal or auto mode".
+- The router no longer tells Claude to ask for a mode switch in auto mode.
+- Tests: `pre-tool-use.test.sh` 299 → 306 — auto mode asks for plan approval, code-edit expand, lifecycle apply, QA handoff, lock recovery and an unreadable call (with its warning), with no "switch" text; bypass still denies and names normal or auto mode. Mutation-checked both ways (auto back to deny; bypass let through). `dev-plugin-integration.sh` on Dev Plugin 0.9.5: 14/14 (auto → ask, bypass → deny).
+- Independent review before merge (2026-12-15): nothing blocking. Noted as an existing limit, not new here: something set up to answer prompts for the employee (an unmanaged mod, another plugin's PermissionRequest hook) answers this one too, in every mode (`docs/dev-095-integration.md` § 7a).
+
 ## [0.9.2] — 2026-12-09
 
 **The approval prompt's "Exactly:" line works with the dev plugin's own call form.**
