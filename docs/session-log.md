@@ -2,6 +2,17 @@
 
 ---
 
+## Session 28 — 2026-12-15 — Auto-mode approval block removed → Guardian 0.9.3
+
+- Raz (and others) reported being asked at every approval to switch from auto to normal mode. Traced to Guardian, not the dev plugin: `hooks/pre-tool-use.sh` denied every decision helper in auto mode since 0.9.0, and the router told Claude to ask for Shift+Tab.
+- The 0.9.0 premise was wrong. The Claude Code hooks docs ("PreToolUse `ask` decisions in auto mode") say a hook's "ask" goes to the permission prompt in auto mode, not to the classifier. Checked against a local copy of the docs, not only the subagent's summary.
+- 0.9.3 (PR #71, tag + release): auto → ask; bypass / dontAsk / unknown still deny ("switch to normal or auto mode"). Router text, `docs/dev-095-integration.md` (§ 11 A, § 7a: unmanaged mods or another plugin's PermissionRequest hook answer any prompt — existing limit) updated. pre-tool-use 305/306 (the 1 = a "sleep 20" from another session on this machine), mutation-checked both ways, integration 14/14 on Dev 0.9.5 (needs Node 24 as 2nd arg). Independent review: nothing blocking. First macOS CI run was cancelled at 15 min; rerun passed in 6m49s.
+- Yagil's 0.9.6 branch (DEV-16 B1–B3a, DEV-41 open questions, DEV-46/47 CRLF) noticed but left alone on Tom's request. Team note in `~/Downloads/2026-12-15-guardian-0.9.3-team-note.md`; Tom sends it.
+- **Process improvement:** a guard that denies because "Claude Code doesn't do X" cites the docs section in its comment before release — 0.9.0's untested assumption cost every auto-mode employee a mode switch per decision for a week.
+- **Next session:** feedback on 0.9.3 from the team; early read of Dev 0.9.6 (PR #71 in the dev repo) for `resume-state.sh` / router changes; Ekaterina's Windows results.
+
+---
+
 ## Session 27 — 2026-12-09 — Dev 0.9.5 merged; Guardian 0.9.1 and 0.9.2 released
 
 - Yagil's final 0.9.5 RC (`d2af711`) was merged by Tom before the planned Windows session (the "RC, do not merge" title was missed). Checked after the merge: only version stamps since `0006862`, `tests/dev-plugin-integration.sh` 13/13, check-routes 0/0. Kept it (a revert would be another release to everyone); Windows moves to a post-release check.
