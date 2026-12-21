@@ -2,7 +2,7 @@
   "schema": 1,
   "verifiedAt": "2026-12-08",
   "verifiedAgainst": {
-    "ono-mobile-dev-plugin": "0.9.5",
+    "ono-mobile-dev-plugin": "0.9.7",
     "ono-plugin-qa": "0.11.0",
     "ono-project-inspector": "0.14.0"
   },
@@ -37,7 +37,8 @@
       {
         "plugin": "ono-mobile-dev-plugin",
         "command": "/verify-fix-cycle",
-        "why": "the human records pass / fail"
+        "why": "the human records pass / fail (dev plugin 0.9.6 and older; 0.9.7 runs it itself — automated evidence first, the employee only for a manual check)",
+        "untilVersion": "0.9.6"
       },
       {
         "plugin": "ono-project-inspector",
@@ -45,7 +46,7 @@
         "why": "running it IS the approval"
       }
     ],
-    "approvalEdits": "Flipping a planning document's status (proposed→approved, draft→approved, draft→ready-for-qa) is the employee's decision — never edit it on their behalf, even when they ask you to; tell them the file and line to change. The exception is the dev plugin's own decision question (the bug flow's \"Approve — as: <name>\" in /analyze-bug, a cycle's code-edit approval, a lifecycle decision — replan, close, supersede, reactivate, transfer, attest, restore-approved, accept-unverified-history — or a lock recovery): on the employee's explicit answer to that exact question, with the name and reason they typed, run the helper the command names (work-approval.ts approve … --fingerprint <from verify>, edit-approval.ts approve | expand, bug-transition.ts apply … --expect <token> --by --reason, lifecycle-lock.ts recover) — never write status, approved_*, lifecycle_record, bug-disposition.json, approvals/ or unapproved/ yourself (Guardian's write guard blocks it). \"Continue\" / \"yes\" to a Continue? offer, silence, an earlier approval of other content or another cycle, or a recovery hint is never a decision. Guardian's commit guard asks the employee to confirm each such helper call in a permission prompt (denied where Claude Code shows none). Stop operations (task-state write --state failed|blocked, task-state abandon, edit-approval revoke) are always allowed.",
+    "approvalEdits": "Flipping a planning document's status (proposed→approved, draft→approved, draft→ready-for-qa) is the employee's decision — never edit it on their behalf, even when they ask you to. QA plugin / inspector documents: tell them the file and line to change. Dev plugin 0.9.6+ planning documents are never approved by editing them: the plugin's command shows them and asks in a Claude Code prompt (0.9.7: one planning approval for the Analysis, Design and plan set). The dev plugin's own decisions (plan / fix-cycle / planning approval, open-question answers, the ready decision, a lifecycle decision — replan, close, supersede, reactivate, transfer, attest, restore-approved, accept-unverified-history — a lock recovery, a verification record) are made by the plugin's command as one plain helper call (approval_request.command, work-approval.ts approve … --fingerprint, edit-approval.ts approve | expand, qa-handoff-gate.ts approve, feature-questions.ts answer, bug-transition.ts apply … --expect, lifecycle-lock.ts recover); Claude Code's permission prompt asks the employee and their Yes is the decision. 0.9.7 fills the --by label from the git identity — never ask the employee to type a name (older plugins: the name they typed). Never write status, approved_*, lifecycle_record, bug-disposition.json, approvals/ or unapproved/ yourself (Guardian's write guard blocks it). \"Continue\" / \"yes\" to a Continue? offer, silence, an earlier approval of other content or another cycle, or a recovery hint is never a decision. Prompts: with dev plugin 0.9.7 its confirm-decision-calls hook asks (Guardian adds no second text, and still denies where Claude Code shows no prompt or two decisions share one command); with older plugins Guardian's commit guard asks. The ready decision also authorises one commit, the push of the work branch and a draft PR — Guardian doesn't ask again for those; merge and release are never covered and always ask. Stop operations (task-state write --state failed|blocked, task-state abandon, edit-approval revoke) are always allowed.",
     "devOutcomes": "Dev plugin 0.9.5 outcomes (its docs/guardian-integration.md § 11 C). Stop, never continue the work: BUG_CLOSED, SUPERSEDED_TERMINAL, BUG_DISPOSITION_INVALID, BUG_DISPOSITION_MISSING (restore the record from git), BUG_PLAN_INVALID, LOCK_UNAVAILABLE, CORRECTION_TASK_ONLY, CLOSED_WORK_STAGED, CLOSED_WORK_IN_PR, CLOSED_WORK_RECORD_NOT_COMMITTED, PRE_PR_DEPENDENCY_MISSING. Needs the employee's decision (show the plugin's preview, ask its question): BUG_REPLAN_REQUIRED, APPROVED_CONTENT_CHANGED, CLOSED_WORK_OWNERSHIP_UNKNOWN, attestable CLOSED_WORK_IN_PR, a pending reactivation, CYCLE_APPROVAL_REQUIRED, INVALID_APPROVAL with scope_changes (only the cycle approval is renewed). Never retried automatically — report and re-preview or recover only when the employee decides: STATE_CHANGED, FINGERPRINT_MISMATCH, FINGERPRINT_REQUIRED, LOCK_BUSY, LOCK_LOST, RECOVERY_BUSY, LOCK_OWNER_NOT_PROVEN_GONE, RESTORE_CONFLICT. invalid-checkpoint (field / problem): the implementing agent corrects and retries that checkpoint — never strip or rewrite fields to pass it. Information only: PRE_PR_DEPENDENCIES_*, NON_GOAL_SCOPE_CONFLICT (a planning warning, never leave to edit an excluded path), CLOSED_WORK_UNCOMMITTED, CLOSED_WORK_HISTORY, ALREADY_APPLIED, warnings. Any outcome not listed here is a stop, never permission to proceed. Closed or superseded bugs are never offered as continuation."
   },
   "intents": [
@@ -114,7 +115,7 @@
         "/pre-pr bug:<key>",
         "/create-dev-qa-notes bug:<key>"
       ],
-      "next": "Bug-flow helpers print a next_command JSON ({skill, args, display}) — follow it after the employee says yes — unless it is in humanOnly.commands (e.g. /verify-fix-cycle): then tell them what to type."
+      "next": "Bug-flow helpers print a next_command JSON ({skill, args, display}). Dev plugin 0.9.7: after the plan approval the plugin invokes it by itself (tasks, /verify-fix-cycle — automated evidence first, the employee only for a manual check — review, pre-PR, QA notes) up to the ready decision; don't ask between them. Older plugins: follow it after the employee says yes, except /verify-fix-cycle (humanOnly up to 0.9.6): tell them what to type."
     },
     {
       "id": "review",

@@ -21,6 +21,7 @@ VER="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$DP/.claude-plugin/plugin.js
 printf '{"version":2,"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"scope":"user","installPath":"%s","version":"%s"}]}}' "$DP" "$VER" >"$WORK/plugins.json"
 export PG_PLUGINS_FILE="$WORK/plugins.json" PG_NODE="$NODE" CLAUDE_PLUGIN_ROOT="$G" PG_LOG_DIR="$WORK/state"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$WORK/claude"; export PG_CLAUDE_DIR="$WORK/claude"   # no user settings from this machine
 PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); echo "PASS  $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "FAIL  $1"; [ -n "${2:-}" ] && printf '      %s\n' "$2" | head -c 600 && echo; }
@@ -31,6 +32,17 @@ hook() { # hook CMD [MODE] → "decision | reason"
     | "$G/hooks/pre-tool-use.sh" | jq -r '.hookSpecificOutput | .permissionDecision + " | " + .permissionDecisionReason' 2>/dev/null
 }
 is() { case "$2" in *"$3"*) ok "$1" ;; *) bad "$1" "$2" ;; esac; }
+# dhook CMD [MODE] [PLUGIN-DIR] → the dev plugin's own confirm-decision-calls decision (0.9.7+), "" for none
+dhook() {
+  jq -cn --arg c "$1" --arg d "$F" --arg m "${2:-default}" \
+    '{session_id:"s",cwd:$d,permission_mode:$m,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c}}' \
+    | PATH="$(dirname "$(command -v "$NODE")"):$PATH" CLAUDE_PLUGIN_ROOT="${3:-$DP}" bash "${3:-$DP}/hooks/confirm-decision-calls.sh" \
+    | jq -r '.hookSpecificOutput.permissionDecision // ""' 2>/dev/null
+}
+DEV097=""; [ -f "$DP/hooks/confirm-decision-calls.sh" ] && DEV097=1
+# the dev plugin this session loaded (session-start.sh records it per session; payloads use session "s")
+devrec() { mkdir -p "$PG_LOG_DIR/.state"; printf '%s\n' "$1" >"$PG_LOG_DIR/.state/dev-root-s"; }
+devrec "$DP"
 
 echo "dev plugin $VER at $DP"
 if [ ! -f "$DP/scripts/bug-transition.ts" ]; then
@@ -96,8 +108,26 @@ is "records staged, closed change unstaged → commit asked, plugin warning show
 git -C "$F" reset -q
 
 # the decision prompt and the record rules
-is "bug-transition apply → the employee's click" "$(hook "node $DP/scripts/bug-transition.ts apply reactivate bug:BUG-44 --root . --expect t --by dana --reason 'needed after all'")" "ask | "
-is "bug-transition apply in auto mode → the employee's click" "$(hook "node $DP/scripts/bug-transition.ts apply reactivate bug:BUG-44 --expect t --by dana" auto)" "ask | "
+if [ -z "$DEV097" ]; then
+  is "bug-transition apply → the employee's click" "$(hook "node $DP/scripts/bug-transition.ts apply reactivate bug:BUG-44 --root . --expect t --by dana --reason 'needed after all'")" "ask | "
+  is "bug-transition apply in auto mode → the employee's click" "$(hook "node $DP/scripts/bug-transition.ts apply reactivate bug:BUG-44 --expect t --by dana" auto)" "ask | "
+else
+  # 0.9.7: one prompt — the dev plugin's own hook asks (with what is decided); Guardian adds no second text
+  c="node --no-warnings \"$DP/scripts/bug-transition.ts\" apply reactivate bug:BUG-44 --root . --expect t --by \"dana d@x\" --reason needed"
+  is "0.9.7 bug-transition apply: Guardian adds no second prompt text" "[$(hook "$c" auto)]" "[]"
+  is "0.9.7 bug-transition apply: the dev plugin's hook asks (the employee's click)" "$(dhook "$c" auto)" "ask"
+  c="node --no-warnings \"$DP/scripts/edit-approval.ts\" approve bug:BUG-43 --root . --by \"dana d@x\" --plan-fingerprint sha256:ab"
+  is "0.9.7 plan + fix-cycle approval: Guardian silent" "[$(hook "$c" auto)]" "[]"
+  is "0.9.7 plan + fix-cycle approval: the dev plugin asks" "$(dhook "$c" auto)" "ask"
+  c="node --no-warnings \"$DP/scripts/Bug-Transition.ts\" apply close bug:BUG-43 --root . --expect t --by d"
+  is "0.9.7 a spelling the dev guard misses (Bug-Transition.ts) → Guardian asks" "$(hook "$c" auto)" "ask | "
+  devrec /old/ono-mobile-dev-plugin/0.9.6
+  c="node --no-warnings \"$DP/scripts/bug-transition.ts\" apply reactivate bug:BUG-44 --root . --expect t --by \"dana d@x\" --reason needed"
+  is "0.9.7 installed, but the session runs an older one → Guardian asks" "$(hook "$c" auto)" "ask | "
+  devrec "$DP"
+  c="S=$DP/scripts/bug-transition.ts; node \$S apply close bug:BUG-43 --expect t --by d"
+  is "0.9.7 a decision through a variable: denied by the dev plugin" "$(dhook "$c" auto)" "deny"
+fi
 is "bug-transition apply in bypass mode → denied" "$(hook "node $DP/scripts/bug-transition.ts apply reactivate bug:BUG-44 --expect t --by dana" bypassPermissions)" "deny | "
 is "rm the lifecycle record → denied" "$(hook 'rm docs/bugs/BUG-44/bug-disposition.json')" "deny | "
 wg="$(jq -cn --arg d "$F" --arg p "$F/docs/bugs/BUG-44/bug-disposition.json" '{tool_name:"Write",cwd:$d,tool_input:{file_path:$p,content:"{}"}}' | "$G/hooks/write-guard.sh")"
@@ -107,6 +137,56 @@ is "Write the lifecycle record → denied" "$wg" '"deny"'
 mv "$F/docs/bugs/BUG-44/bug-disposition.json" "$WORK/rec.json"
 is "record gone → session start says stop" "$(cd "$F" && "$G/scripts/resume-state.sh")" "BUG-44 · stopped"
 mv "$WORK/rec.json" "$F/docs/bugs/BUG-44/bug-disposition.json"
+
+# ---- 0.9.7: delivery authorised in advance, with the dev plugin's REAL guard code -------------------
+# The plugin's hooks and plugin.json as shipped; its two helpers the guard asks (feature-qa-handoff.ts,
+# pr-readiness.ts) are stand-ins (as in its own decision-call-guard tests), so the ready decision can be
+# set without a whole feature flow. Guardian's real hook asks the real guard about the real command.
+if [ -n "$DEV097" ]; then
+  S7="$WORK/dev097"; mkdir -p "$S7/scripts"; cp -R "$DP/hooks" "$DP/.claude-plugin" "$S7/"
+  ready() { # ready <next> <ready_for_pr>
+    printf 'console.log(JSON.stringify({ next: "%s" }));\n' "$1" >"$S7/scripts/feature-qa-handoff.ts"
+    printf 'console.log(JSON.stringify({ ready_for_pr: %s }));\n' "$2" >"$S7/scripts/pr-readiness.ts"
+  }
+  printf '{"version":2,"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"scope":"user","installPath":"%s","version":"%s"}]}}' "$S7" "$VER" >"$WORK/plugins7.json"
+  devrec "$S7"
+  F="$WORK/feat"; mkdir -p "$F/docs/tasks" "$F/src"
+  git -C "$WORK" init -q -b main feat; git -C "$F" config user.email t@t; git -C "$F" config user.name t
+  echo a >"$F/src/a.kt"; git -C "$F" add -A; git -C "$F" commit -qm base; git -C "$F" switch -qc feature/cart
+  printf '{"tasks":{"T1":{"state":"complete","execution":{"baseline":{"branch":"feature/cart"}}}}}\n' >"$F/docs/tasks/cart-task-state.json"
+  echo b >>"$F/src/a.kt"; git -C "$F" add src/a.kt
+  hj() { # hj CMD [MODE] → Guardian's raw output
+    jq -cn --arg c "$1" --arg d "$F" --arg m "${2:-auto}" \
+      '{session_id:"s",cwd:$d,permission_mode:$m,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c}}' \
+      | PG_PLUGINS_FILE="$WORK/plugins7.json" "$G/hooks/pre-tool-use.sh"
+  }
+  ready approve false
+  is "0.9.7 no ready decision yet → Guardian asks for the commit" "$(hj 'git commit -m "feat(cart): add"')" '"permissionDecision":"ask"'
+  ready done true
+  is "0.9.7 ready decision current → the commit needs no second prompt" "$(hj 'git commit -m "feat(cart): add"')" '"systemMessage":"[platform-guardian] Commit without a second prompt'
+  is "0.9.7 ready → the plugin's own guard allows the same commit" "$(dhook 'git commit -m "feat(cart): add"' auto "$S7")" "allow"
+  is "0.9.7 ready → push of the work branch, no second prompt" "$(hj 'git push -u origin feature/cart')" '"systemMessage"'
+  is "0.9.7 ready → push of ANOTHER branch is asked" "$(hj 'git push origin feature/other')" '"permissionDecision":"ask"'
+  is "0.9.7 ready → pushing a tag is asked" "$(hj 'git push origin v1.2.0')" '"permissionDecision":"ask"'
+  is "0.9.7 ready → commit -a (not the delivery form) is asked" "$(hj 'git commit -am x')" '"permissionDecision":"ask"'
+  is "0.9.7 ready → commit --amend is asked" "$(hj 'git commit --amend -m x')" '"permissionDecision":"ask"'
+  is "0.9.7 ready → gh pr merge is asked" "$(hj 'gh pr merge 12 --squash')" '"permissionDecision":"ask"'
+  is "0.9.7 ready → gh release create is asked" "$(hj 'gh release create v1.2.0')" '"permissionDecision":"ask"'
+  is "0.9.7 ready → gh pr merge in bypass mode is denied" "$(hj 'gh pr merge 12' bypassPermissions)" '"permissionDecision":"deny"'
+  is "0.9.7 ready → the draft PR needs nothing from Guardian" "[$(hj 'gh pr create --draft --base "main" --title "feat(cart): add" --body-file "/tmp/b.md"')]" "[]"
+  git -C "$F" config remote.origin.push refs/heads/feature/cart:refs/heads/main
+  is "0.9.7 ready, but a push refspec sends the branch to main → denied" "$(hj 'git push origin feature/cart')" '"permissionDecision":"deny"'
+  git -C "$F" config --unset remote.origin.push
+  ready done false
+  is "0.9.7 ready decision but not ready_for_pr → the push is asked" "$(hj 'git push -u origin feature/cart')" '"permissionDecision":"ask"'
+  ready done true
+  git -C "$F" switch -q main
+  is "0.9.7 ready, but on main → the commit is denied" "$(hj 'git commit -m x')" '"permissionDecision":"deny"'
+  git -C "$F" switch -q feature/cart
+  printf '{"enabledPlugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":false}}' >"$WORK/claude/settings.json"
+  is "0.9.7 plugin turned off → Guardian asks for the commit" "$(hj 'git commit -m x')" '"permissionDecision":"ask"'
+  rm -f "$WORK/claude/settings.json"
+fi
 
 echo; echo "dev-plugin-integration ($VER): $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

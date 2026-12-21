@@ -4,11 +4,27 @@
 # as context, and instructs Claude to run the session-opener skill. Plain stdout from a SessionStart hook is added to Claude's context.
 # Fails open: any problem → minimal or no output, always exit 0.
 
-cat >/dev/null 2>&1   # drain the hook payload; we only need the project dir
+payload="$(cat 2>/dev/null)"   # the hook payload: only its session_id is read (the project dir comes from the env)
 
 here="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 scripts="${CLAUDE_PLUGIN_ROOT:-$here/..}/scripts"
 dir="${CLAUDE_PROJECT_DIR:-$PWD}"
+
+# 0.9.4: which dev plugin this session loaded. Claude Code reads plugins at session start; an update
+# installed later (a new installPath) runs only after a restart / /reload-plugins. The commit guard
+# leaves a decision prompt to the dev plugin's own hook only when the dev plugin installed now is the
+# one recorded here — never on the word of files the session isn't running. Also run, record-only,
+# on resume / compact (hooks.json).
+sid="$(printf '%s' "$payload" | tr -d '\n\r' | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | tr -c 'A-Za-z0-9._-' '_')"
+if [ -n "$sid" ]; then
+  rec_dir="${PG_LOG_DIR:-$HOME/.claude/platform-guardian}/.state"
+  if p_dev="$("$scripts/dev-plugin.sh" path 2>/dev/null)" && [ -n "$p_dev" ]; then
+    mkdir -p "$rec_dir" 2>/dev/null && printf '%s\n' "$p_dev" >"$rec_dir/dev-root-$sid" 2>/dev/null
+  else
+    rm -f "$rec_dir/dev-root-$sid" 2>/dev/null
+  fi
+fi
+[ "${1:-}" = "--record-only" ] && exit 0
 
 # Time budget: Claude Code drops ALL of a hook's output when it runs past its timeout (20 s), and
 # on a slow computer (Git Bash on Windows starts processes slowly) that silently lost the git

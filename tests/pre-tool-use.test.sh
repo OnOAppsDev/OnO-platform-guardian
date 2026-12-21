@@ -14,6 +14,9 @@ unset PG_COMMIT_GUARD PG_ALLOWLIST PG_GUARD_DUMP_RULES CLAUDE_PLUGIN_ROOT
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pg-guard.XXXXXX")"
 export PG_LOG_DIR="$WORK/state"
+# hermetic: no installed plugin list or user settings from the machine running the tests
+printf '{"version":2,"plugins":{}}' >"$WORK/no-plugins.json"
+export PG_PLUGINS_FILE="$WORK/no-plugins.json" PG_CLAUDE_DIR="$WORK/claude"; mkdir -p "$WORK/claude"
 trap 'rm -rf "$WORK"' EXIT
 R="$WORK/repo"
 
@@ -554,6 +557,153 @@ expect "missing allowlist fails open" none
 run "git add \"unterminated";           expect "unbalanced quote add → no crash" none
 
 # speed: the common no-git path must be instant
+# --- 0.9.4: merge and release are never covered by a plugin approval --------------------------------
+fresh
+# variants first: wrappers, separators, case, line breaks, quotes, paths, global flags, REST / GraphQL
+for c in 'gh pr merge 12 --squash' 'gh pr merge' 'gh -R o/r pr merge 12' 'gh --repo o/r pr merge 12' \
+  'GH_TOKEN=x gh pr merge 12' 'env gh pr merge 12' 'command gh pr merge' '/opt/homebrew/bin/gh pr merge 12' \
+  'git status && gh pr merge 12' 'git status; gh pr merge 12' 'echo y | gh pr merge 12' "bash -c 'gh pr merge 12'" \
+  'eval "gh pr merge 12"' 'GH pr MERGE 12' 'gh pr \
+merge 12' 'gh "pr" "merge" 12' 'gh pr merge --auto --squash' 'cd $DIR && gh pr merge 1' \
+  'gh api -X PUT repos/o/r/pulls/12/merge' "gh api graphql -f query='mutation { mergePullRequest(input:{}) { clientMutationId } }'" \
+  "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{}) { clientMutationId } }'" \
+  'curl -X PUT -H "Authorization: token t" https://api.github.com/repos/o/r/pulls/12/merge' \
+  'curl -X POST -u u:t https://api.bitbucket.org/2.0/repositories/w/r/pullrequests/12/merge' \
+  'glab mr merge 5' 'curl -X PUT https://gitlab.com/api/v4/projects/1/merge_requests/5/merge' \
+  'glab api -X PUT projects/1/merge_requests/5/merge' 'curl --request POST https://api.github.com/repos/o/r/merges -d @b.json' \
+  '\gh pr merge 3' 'xargs gh pr merge < ids' 'gh api -XPUT repos/o/r/pulls/1/merge' 'gh api --method=PUT repos/o/r/pulls/1/merge' \
+  'gh api repos/o/r/pulls/1/merge -X PUT' 'sudo gh pr merge 1' '(gh pr merge 1)' 'x=$(gh pr merge 1)' 'if gh pr merge 1; then :; fi'; do
+  runm auto "$c"; expect "merge asked: $c" ask "Merge a pull request"
+done
+for c in 'gh release create v1.2.0 --notes x' 'gh release upload v1 a.zip' 'gh -R o/r release delete v1' \
+  'gh release edit v1 --draft=false' 'glab release create v1' 'gh api -X POST repos/o/r/releases -f tag_name=v1' \
+  'gh api --method POST repos/o/r/releases --input r.json' 'gh api repos/o/r/releases -F tag_name=v1'; do
+  runm auto "$c"; expect "release asked: $c" ask "Publish or change a release"
+done
+runm auto "gh alias set m 'pr merge'"; expect "gh alias set → asked (could hide a merge)" ask "Create a command alias"
+for c in 'gh pr view 12' 'gh pr list --search merge' 'gh pr checks 12' 'gh pr view 12 --json mergeable' \
+  'gh pr create --draft --base main --title x --body-file /tmp/b' 'gh pr ready 12' 'gh release list' 'gh release view v1' \
+  'gh api repos/o/r/releases' 'gh api repos/o/r/pulls/12' 'git merge main' 'echo merge; grep -r release docs' \
+  'gh alias list' 'git log --merges' 'grep -rn "gh pr merge" docs' 'git log | grep "gh release create"' \
+  'rg "gh alias set" .' 'echo run gh pr merge later' 'gh api repos/o/r/pulls/12/merge' 'curl https://api.github.com/repos/o/r/pulls/1/merge' \
+  'gh api repos/o/r/releases/latest'; do
+  runm auto "$c"; expect "not a merge / release: $c" none
+done
+runm bypassPermissions 'gh pr merge 12'; expect "merge in bypass mode → deny (no prompt can show)" deny "no permission prompt"
+runm dontAsk 'gh release create v1'; expect "release in dontAsk mode → deny" deny "dontAsk"
+runm bypassPermissions 'grep -rn "gh pr merge" docs'; expect "a grep that mentions a merge isn't denied in bypass" none
+mk src/c.kt; git -C "$R" add src/c.kt
+runm auto 'git commit -m "docs: explain gh pr merge"'; expect "a commit message that mentions a merge → only the commit line" ask "Commit on work" "Merge a pull request"
+git -C "$R" reset -q
+runm default 'gh pr merge 12'; expect "merge in default mode → ask" ask "Merge a pull request"
+mk src/m.kt; git -C "$R" add src/m.kt
+runm auto 'git commit -m x && gh pr merge 12'; expect "commit + merge → both in one prompt" ask "Merge a pull request"
+case "$OUT" in *"Commit on work"*) ok ;; *) bad "commit + merge lists the commit too" "$OUT" ;; esac
+fresh; git -C "$R" switch -q main
+runm auto 'git push origin main && gh pr merge 12'; expect "push to main + merge → the branch deny wins" deny "protected branch"
+
+# --- 0.9.4: dev plugin 0.9.7's own decision prompt and its advance delivery authorisation -------------
+# A stand-in dev plugin: its guard answers whatever $DEVP/answer holds (SLEEP → never answers in time).
+DEVP="$WORK/devp"; mkdir -p "$DEVP/.claude-plugin" "$DEVP/hooks/lib"
+printf '{"name":"ono-mobile-dev-plugin","version":"0.9.7","hooks":["./hooks/protect-secrets.json","./hooks/confirm-decision-calls.json"]}\n' >"$DEVP/.claude-plugin/plugin.json"
+printf '#!/usr/bin/env bash\n' >"$DEVP/hooks/confirm-decision-calls.sh"
+printf '%s\n' 'import { readFileSync } from "fs";' \
+  'const a = readFileSync(new URL("../../answer", import.meta.url), "utf-8").trim();' \
+  'if (a === "SLEEP") setTimeout(() => {}, 60000);' \
+  'else if (a === "LATE") { setTimeout(() => {}, 60000); process.on("SIGTERM", () => { process.stdout.write(readFileSync(new URL("../../late", import.meta.url), "utf-8")); process.exit(0); }); }' \
+  'else process.stdout.write(a + "\n");' >"$DEVP/hooks/lib/decision-call-guard.mjs"
+printf '{"version":2,"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"scope":"user","installPath":"%s","version":"0.9.7"}]}}' "$DEVP" >"$WORK/dev097.json"
+ALLOW_DELIVERY='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"Delivery authorised in advance for feature:login (commit): the ready decision is recorded and current."}}'
+answer() { printf '%s\n' "$1" >"$DEVP/answer"; }
+answer '{}'
+# sysmsg NAME — no permission decision, only Guardian's one-line note
+sysmsg() {
+  if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | jq -e '(.hookSpecificOutput == null) and (.systemMessage | test("ready decision"))' >/dev/null 2>&1; then ok
+  else bad "$1" "want a systemMessage only"; fi
+}
+export PG_PLUGINS_FILE="$WORK/dev097.json"
+ASK='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"ONO DECISION — Approve the plan"}}'
+DENY='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"A Dev Plugin decision helper may run only as one simple command"}}'
+# session-start.sh records the dev plugin each session loaded (session "s" in these payloads)
+mkdir -p "$PG_LOG_DIR/.state"; printf '%s\n' "$DEVP" >"$PG_LOG_DIR/.state/dev-root-s"
+answer "$ASK"
+fresh
+runm auto "$H/work-approval.ts\" approve docs/login/fa.md --kind feature-planning --by \"Dana dana@x\" --fingerprint sha256:ab"
+expect "dev 0.9.7 hook active: a plain decision call → Guardian adds no second text" none
+runm auto "$H/edit-approval.ts\" approve bug:B-1 --by d --plan-fingerprint sha256:ab"; expect "0.9.7: edit-approval → left to the dev plugin" none
+runm auto "$H/qa-handoff-gate.ts\" approve bug:B-1 --by d"; expect "0.9.7: qa-handoff-gate → left to the dev plugin" none
+runm bypassPermissions "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "0.9.7: bypass still denied by Guardian" deny "bypassPermissions"
+runm someFutureMode "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "0.9.7: unknown mode still denied" deny
+runm auto "$H/work-approval.ts\" approve a.md --by d; $H/lifecycle-lock.ts\" recover bug:B-1"; expect "0.9.7: two decisions still denied" deny "holds 2 decisions"
+runm auto "S=\"/p/scripts/work-approval.ts\"; node --no-warnings \"\$S\" approve p.md --by d"; expect "0.9.7: a call Guardian can't read → still asked" ask "couldn't read this call exactly"
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f && gh pr merge 3"; expect "0.9.7: decision + merge → the merge is still asked" ask "Merge a pull request"
+answer "$DENY"
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "0.9.7: the dev guard denies → Guardian silent (its deny wins)" none
+# review 2026-12-21: a spelling the dev guard misses (case-insensitive disk) must still get a prompt
+answer '{}'
+runm auto "$H/Work-Approval.ts\" approve p.md --by d --fingerprint f"; expect "dev guard says nothing (Work-Approval.ts) → Guardian asks" ask "record a plan approval"
+answer 'garbage'
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "dev guard gives no JSON → Guardian asks" ask "record a plan approval"
+answer "$ASK"
+rm -f "$PG_LOG_DIR/.state/dev-root-s"
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "no session record (session started before) → Guardian asks" ask "record a plan approval"
+printf '/old/dev/0.9.6\n' >"$PG_LOG_DIR/.state/dev-root-s"
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "session loaded an older dev plugin (update not reloaded) → Guardian asks" ask "record a plan approval"
+printf '%s\n' "$DEVP" >"$PG_LOG_DIR/.state/dev-root-s"
+printf '{"enabledPlugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":false}}' >"$WORK/claude/settings.json"
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "dev plugin turned off → Guardian asks itself" ask "record a plan approval"
+rm -f "$WORK/claude/settings.json"
+mv "$DEVP/hooks/confirm-decision-calls.sh" "$DEVP/hooks/x"
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "no confirm-decision-calls hook (0.9.6) → Guardian asks itself" ask "record a plan approval"
+mv "$DEVP/hooks/x" "$DEVP/hooks/confirm-decision-calls.sh"
+cp "$DEVP/.claude-plugin/plugin.json" "$WORK/pj"
+printf '{"name":"ono-mobile-dev-plugin","version":"0.9.7","hooks":["./hooks/protect-secrets.json"]}\n' >"$DEVP/.claude-plugin/plugin.json"
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "hook not registered in plugin.json → Guardian asks itself" ask "record a plan approval"
+cp "$WORK/pj" "$DEVP/.claude-plugin/plugin.json"
+
+# delivery: Guardian's commit / push prompt is dropped only on the plugin guard's own "Delivery authorised"
+fresh; mk src/a.kt; git -C "$R" add src/a.kt
+answer "$ALLOW_DELIVERY"
+runm auto 'git commit -m "feat(login): sign in"'; sysmsg "authorised delivery commit → no second prompt, one note"
+runm auto 'git push -u origin work'; sysmsg "authorised delivery push → no second prompt"
+git -C "$R" config remote.origin.push refs/heads/work:refs/heads/main
+runm auto 'git push -u origin work'; expect "push refspec maps work → main: the branch deny wins" deny "push to main"
+git -C "$R" config remote.origin.push refs/heads/work:refs/heads/elsewhere
+runm auto 'git push -u origin work'; expect "any configured push refspec → never skipped, asked" ask "Push work"
+git -C "$R" config --unset remote.origin.push
+runm default 'git commit -m "feat(login): sign in"'; sysmsg "authorised delivery in default mode too"
+answer '{}'
+runm auto 'git commit -m "feat(login): sign in"'; expect "no ready decision (guard says nothing) → asked as before" ask "Commit on work"
+answer '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"Ono Dev Plugin routine helper (x y): never a human decision."}}'
+runm auto 'git commit -m x'; expect "guard allows, but not as a delivery → asked" ask "Commit on work"
+answer 'not json at all'
+runm auto 'git commit -m x'; expect "guard gives garbage → asked" ask "Commit on work"
+answer "$ALLOW_DELIVERY"
+runm auto 'git commit -m x && gh pr merge 1'; expect "delivery + merge → asked" ask "Merge a pull request"
+mk docs/notes.md; git -C "$R" add docs/notes.md
+runm auto 'git commit -m x'; expect "delivery with a stray document staged → still left out (deny)" deny "Left out of the commit"
+git -C "$R" rm -q --cached docs/notes.md
+runm auto 'PG_INCLUDE_FILES=1 git add docs/notes.md'; expect "delivery doesn't cover files the employee must name → asked" ask "Add non-code files"
+runm auto 'bash -c "git commit -m x"'; expect "delivery doesn't cover a wrapped commit → asked" ask "inside a command Guardian can't fully read"
+mk .env "K=1"; git -C "$R" add -f .env
+runm auto 'git commit -m x'; expect "delivery never lets a secret in" deny "must never be committed"
+git -C "$R" rm -q --cached .env; rm -f "$R/.env"
+git -C "$R" switch -q main
+runm auto 'git commit -m x'; expect "delivery on main → protected-branch deny wins" deny "protected branch"
+runm auto 'git push origin main'; expect "delivery push to main → deny" deny "protected branch"
+git -C "$R" switch -q work
+printf '{"enabledPlugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":false}}' >"$WORK/claude/settings.json"
+runm auto 'git commit -m x'; expect "dev plugin turned off → its guard isn't asked, commit asked" ask "Commit on work"
+rm -f "$WORK/claude/settings.json"
+answer SLEEP
+t=$(date +%s); PG_DELIVERY_BUDGET=3 runm auto 'git commit -m x'; expect "guard too slow → asked (never an unasked commit)" ask "Commit on work"
+el=$(( $(date +%s) - t )); [ "$el" -ge 3 ] && [ "$el" -le 9 ] && ok || bad "slow guard is asked, then cut off at the budget" "took ${el}s"
+# a guard that only answers once it is being stopped: its late "allowed" never counts
+printf '%s\n' "$ALLOW_DELIVERY" >"$DEVP/late"; answer LATE
+PG_DELIVERY_BUDGET=3 runm auto 'git commit -m x'; expect "late 'Delivery authorised' (after the deadline) → asked" ask "Commit on work"
+answer '{}'
+export PG_PLUGINS_FILE="$WORK/no-plugins.json"
+
 start=$(date +%s)
 i=0; while [ $i -lt 20 ]; do run "npm test"; i=$((i + 1)); done
 [ $(( $(date +%s) - start )) -le 2 ] && ok || bad "speed" "20 non-git runs took >2s"

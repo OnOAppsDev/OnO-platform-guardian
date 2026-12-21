@@ -72,7 +72,7 @@ fi
 if [ -n "$prompt" ] && [ -z "$is_cmd" ] && [ "${PG_ROUTE_REMINDER:-on}" != off ] && in_repo; then
   if routed; then
     cat <<'MSG'
-[platform-guardian] Routing: new work — a different bug, feature or task, or any code change after the Ono step has finished — goes through the `platform-guardian:work-router` skill before you read code or edit. If you last asked a question for the running Ono step (approve, continue, results, details), this message answers it, even when it describes a failure or a new symptom: continue that step; "yes" / "continue" to a Continue? offer follows its next_command. Questions with no change asked for: just answer. Work outside the Ono flow only when the employee said so for this task or the whole session.
+[platform-guardian] Routing: new work — a different bug, feature or task, or any code change after the Ono step has finished — goes through the `platform-guardian:work-router` skill before you read code or edit. If you last asked a question for the running Ono step (approve, continue, results, details), this message answers it, even when it describes a failure or a new symptom: continue that step; "yes" / "continue" to a Continue? offer follows its next_command. Inside the dev plugin's authorised run (0.9.7, after the plan / planning approval) it chains its own next steps without asking — let it. Questions with no change asked for: just answer. Work outside the Ono flow only when the employee said so for this task or the whole session.
 MSG
     [ -z "$precedence" ] || printf '%s\n' "$precedence"
   else

@@ -42,14 +42,25 @@
 # Fails open: anything it can't parse → no output, exit 0 (the lifecycle checks above fail closed).
 # Never writes stderr.
 #
-# Env: PG_COMMIT_GUARD=off disables it; PG_ALLOWLIST overrides the allowlist path.
+# Dev plugin 0.9.7 (0.9.4 here):
+#   - a decision helper call Guardian reads exactly is left to the dev plugin's own confirm-decision-calls
+#     hook (one prompt, its text) — only when the session loaded that plugin version and its guard, asked
+#     about this exact call, answers ask / deny; Guardian's denies (no-prompt modes, two decisions) stay.
+#   - a configured push refspec (remote.<name>.push) counts as a push target (protected-branch check).
+#   - the commit / push the employee's ready decision authorised in advance (the dev plugin's own guard
+#     says so, asked on the same payload) → no second prompt; every deny here still applies first.
+#   - merging a PR (gh / glab / the REST merge endpoints), publishing a release, creating a gh alias
+#     → ask every time (deny where no prompt shows): no plugin approval covers them.
+#
+# Env: PG_COMMIT_GUARD=off disables it; PG_ALLOWLIST overrides the allowlist path;
+# PG_DELIVERY_BUDGET caps the delivery check (seconds, at most 25 — tests).
 
 [ "${PG_COMMIT_GUARD:-}" = "off" ] && exit 0
 exec 2>/dev/null
 
 payload="$(cat)"
 case "$payload" in
-  *[Gg][Ii][Tt]*|*[Bb][Uu][Gg]*|*[Aa][Pp][Pp][Rr][Oo][Vv]*|*[Ll][Oo][Cc][Kk]*) ;;
+  *[Gg][Ii][Tt]*|*[Bb][Uu][Gg]*|*[Aa][Pp][Pp][Rr][Oo][Vv]*|*[Ll][Oo][Cc][Kk]*|*[Mm][Ee][Rr][Gg][Ee]*|*[Rr][Ee][Ll][Ee][Aa][Ss][Ee]*|*[Aa][Ll][Ii][Aa][Ss]*) ;;
   *) exit 0 ;;
 esac
 command -v git >/dev/null || exit 0
@@ -106,6 +117,74 @@ json_esc() {
 emit() { # emit DECISION REASON
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"%s","permissionDecisionReason":"%s"}}\n' \
     "$1" "$(json_esc "$2")"
+}
+
+# --- dev plugin 0.9.7: its own one-confirmation hook -----------------------------------------------
+# dev_confirms → exit 0 when the dev plugin active for this project ships hooks/confirm-decision-calls
+# (0.9.7+), registers it, and is the one this session loaded (session-start.sh records its installPath
+# per session: an update installed mid-session isn't running yet). $dev_root is then its installPath.
+# Turned off, missing, older, or not what the session loaded → exit 1: Guardian asks on its own.
+dev_root=""
+dev_confirms() {
+  [ -n "$dev_root" ] && return 0
+  local p sid rec
+  p="$("$here/../scripts/dev-plugin.sh" path 2>/dev/null)" || return 1
+  [ -f "$p/hooks/confirm-decision-calls.sh" ] && [ -f "$p/hooks/lib/decision-call-guard.mjs" ] || return 1
+  grep -q 'confirm-decision-calls' "$p/.claude-plugin/plugin.json" 2>/dev/null || return 1
+  "$here/../scripts/ono-plugin.sh" active ono-mobile-dev-plugin >/dev/null 2>&1 || return 1
+  sid="$(printf '%s' "$(json_str session_id)" | tr -c 'A-Za-z0-9._-' '_')"
+  [ -n "$sid" ] || return 1
+  rec="$(cat "${PG_LOG_DIR:-$HOME/.claude/platform-guardian}/.state/dev-root-$sid" 2>/dev/null)"
+  [ "$rec" = "$p" ] || return 1
+  dev_root="$p"
+}
+# dev_guard → exit 0 with $dev_out = the dev plugin's OWN guard decision (hooks/lib/decision-call-guard.mjs)
+# for this same payload, answered within what is left of the hook's time (at most 25 s); exit 1 when it
+# couldn't be asked, was late or gave no JSON. Asked once per hook run.
+dev_out=""; dev_asked=""
+dev_guard() {
+  [ -n "$dev_asked" ] && { [ -n "$dev_out" ]; return; }
+  dev_asked=1
+  dev_confirms || return 1
+  local left tmp pid dog out cap=${PG_DELIVERY_BUDGET:-25}
+  case "$cap" in ''|*[!0-9]*) cap=25 ;; esac
+  cap=$((10#$cap)); [ "$cap" -le 25 ] || cap=25
+  left=$(( 55 - (SECONDS - t0) )); [ "$left" -le "$cap" ] || left=$cap
+  [ "$left" -ge 3 ] || return 1
+  tmp="$(mktemp "${TMPDIR:-/tmp}/pg-devguard.XXXXXX" 2>/dev/null)" || return 1
+  ( printf '%s' "$payload" | CLAUDE_PLUGIN_ROOT="$dev_root" "${PG_NODE:-node}" "$dev_root/hooks/lib/decision-call-guard.mjs" hook "$dev_root" ) >"$tmp" 2>/dev/null &
+  pid=$!
+  ( sleep "$left"; : >"$tmp.late"; t="$(tree "$pid")"; kill -TERM $t; sleep 1; kill -KILL $t ) >/dev/null 2>&1 &
+  dog=$!
+  wait "$pid" 2>/dev/null
+  [ -f "$tmp.late" ] || kill_tree "$dog"
+  wait "$dog" 2>/dev/null
+  out="$(cat "$tmp")"; rm -f "$tmp"
+  [ -f "$tmp.late" ] && { rm -f "$tmp.late"; return 1; }
+  case "$out" in '{'*) dev_out="$out"; return 0 ;; esac
+  return 1
+}
+# dev_asks → exit 0 when the dev plugin's guard itself asks or denies this exact call: only then does
+# its prompt (or refusal) cover it, so Guardian may leave the decision to it (a spelling its guard
+# misses — e.g. Work-Approval.ts on a case-insensitive disk — gets Guardian's prompt as before).
+dev_asks() {
+  dev_guard || return 1
+  case "$dev_out" in *'"permissionDecision":"ask"'*|*'"permissionDecision":"deny"'*) return 0 ;; esac
+  return 1
+}
+# delivery_authorised → exit 0 when the dev plugin's guard says this exact command is the delivery the
+# employee authorised in advance (its ready decision is recorded and current: one `git add -- <paths>` /
+# `git commit -m` / `git push [-u] origin <work branch>` / `gh pr create --draft`). Never with a
+# configured push refspec (`remote.<name>.push`): git may send the branch somewhere else than its
+# name says. No answer, late, or anything else → exit 1: Guardian asks as before (fails toward the
+# prompt, never toward an unasked commit).
+delivery_authorised() {
+  [ -z "$(git -C "$dir" config --get-regexp '^remote\..*\.push$' 2>/dev/null)" ] || return 1
+  dev_guard || return 1
+  case "$dev_out" in
+    *'"permissionDecision":"allow"'*'"permissionDecisionReason":"Delivery authorised in advance'*) return 0 ;;
+  esac
+  return 1
 }
 
 # --- dev plugin 0.9.5: lifecycle records and human decisions (before the git-only parsing) ----------
@@ -207,9 +286,62 @@ Tell the employee in one line: switch to normal or auto mode (Shift+Tab) and ans
   ⚠️ Guardian couldn't read this call exactly (built from variables, wrapped, or quoted oddly) — read the command below before you choose."
   helper_why="$helper_why
   Approve only if YOU just chose this exact option and that is your name. \"Continue\" or \"yes\" to something else is not this decision."
+  # dev plugin 0.9.7+: its own confirm-decision-calls hook asks for this exact call, with what it
+  # decides (incl. the delivery a plan or ready decision authorises). Claude Code shows one prompt
+  # for both hooks, and which hook's text it shows isn't documented — so Guardian adds no second
+  # text for a call it read exactly. Its denies above (no-prompt modes, two decisions) still apply.
+  [ -n "$readable" ] && dev_asks && helper_why=""
+fi
+
+# --- merge and release: never covered by any plugin approval (0.9.4) --------------------------------
+# Dev plugin 0.9.7 delivers on its own after the employee's ready decision: one commit, a push of the
+# work branch, a draft PR — never a merge or a release. Merging a PR, publishing a release and
+# creating a gh alias (which could hide either) are asked here, each time; where no prompt can show,
+# denied. Read from the text (case folded, `\`-newlines joined), so wrappers (bash -c, eval, env,
+# a path to gh) don't hide it. Not seen: a gh alias made earlier, a script file that merges.
+merge_why=""
+fl='(-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?[[:space:]]+)*'   # global flags, e.g. -R o/r
+q="[\"']?"
+# where a command starts: line start, after ; & | ( { ` $( , after a wrapper word (bash -c ', eval ",
+# env, xargs, sudo …) or a VAR=value; an optional \ and a path in front of the program. A mention of
+# "gh pr merge" in a grep pattern, an echo or a commit message isn't a command and isn't asked.
+cp='(^|[;&|({`]|\$\(|(^|[[:space:]])(then|do|else|if|while|until|!|bash|sh|zsh|dash|eval|env|command|exec|xargs|sudo|time|nohup|watch)([[:space:]]+-[^[:space:]]+)*[[:space:]]+["'"'"']?|(^|[[:space:]])[a-z_][a-z0-9_]*=[^[:space:]]*[[:space:]]+)[[:space:]]*\\?(/[^[:space:];&|]*/)?'
+# a request that writes (the merge and release endpoints are PUT / POST / PATCH / DELETE; a field or
+# body makes gh api a POST); reading them (GET) isn't asked
+apiw='(-x[[:space:]]*["'"'"']?(post|put|patch|delete)|--method[[:space:]=]*["'"'"']?(post|put|patch|delete)|[[:space:]]-f[[:space:]]|--(raw-)?field|--input)'
+curlw='(-x[[:space:]]*["'"'"']?(post|put|patch|delete)|--request[[:space:]=]*["'"'"']?(post|put|patch|delete)|[[:space:]]-d|--data|--json)'
+mp='(/pulls/[^[:space:]/]+/merge|/merges([^[:alnum:]_]|$)|pullrequests/[^[:space:]/]+/merge|merge_requests/[^[:space:]/]+/merge)'
+api="${cp}(gh|glab)${q}[[:space:]]+(${w}[[:space:]])?api[[:space:]]"
+if has "${cp}gh${q}[[:space:]]+${fl}${q}pr${q}[[:space:]]+${fl}${q}merge${q}([[:space:];&|)\"']|\$)" ||
+   has "${cp}glab${q}[[:space:]]+${fl}${q}mr${q}[[:space:]]+${fl}${q}merge${q}([[:space:];&|)\"']|\$)" ||
+   has "${api}$w(mergepullrequest|enablepullrequestautomerge)" ||
+   has "${api}$w(${mp}$w${apiw}|${apiw}$w${mp})" ||
+   has "${cp}(curl|wget|https?|xh)[[:space:]]$w(${mp}$w${curlw}|${curlw}$w${mp})"; then
+  merge_why="
+• Merge a pull request — a separate decision: no plan, ready or delivery approval covers it. Approve only if YOU asked for this merge now."
+fi
+if has "${cp}gh${q}[[:space:]]+${fl}${q}release${q}[[:space:]]+${fl}${q}(create|delete|edit|upload)${q}([[:space:];&|)\"']|\$)" ||
+   has "${cp}glab${q}[[:space:]]+${fl}${q}release${q}[[:space:]]+${fl}${q}(create|delete|update|upload)${q}([[:space:];&|)\"']|\$)" ||
+   has "${api}$w(/releases$w${apiw}|${apiw}$w/releases)" ||
+   has "${cp}(curl|wget|https?|xh)[[:space:]]$w(/releases$w${curlw}|${curlw}$w/releases)"; then
+  merge_why="$merge_why
+• Publish or change a release — a separate decision: no plugin approval covers it. Approve only if YOU asked for this release now."
+fi
+if has "${cp}(gh|glab)${q}[[:space:]]+${fl}${q}alias${q}[[:space:]]+${fl}${q}(set|import)${q}([[:space:];&|)\"']|\$)"; then
+  merge_why="$merge_why
+• Create a command alias — it could later run a merge or a release that Guardian can't see. Approve only if YOU asked for this alias."
+fi
+if [ -n "$merge_why" ]; then
+  mode="$(json_str permission_mode)"
+  case "$mode" in
+    ''|default|acceptEdits|plan|auto) ;;
+    *) emit deny "[platform-guardian] Blocked: a merge, a release or a command alias is the employee's own decision, confirmed with their own click — and in \`$mode\` mode Claude Code shows no permission prompt.
+Tell the employee in one line: they can switch to normal or auto mode (Shift+Tab) and ask again, or run the command themselves with \`!\` in front. Never retry it on your own."
+       exit 0 ;;
+  esac
 fi
 case "$cmd" in *git*) ;; *)
-  [ -n "$helper_why" ] && emit ask "[platform-guardian] Claude wants to:$helper_why
+  [ -n "$helper_why$merge_why" ] && emit ask "[platform-guardian] Claude wants to:$helper_why$merge_why
 Nothing is decided for you. Not sure? Choose No and ask Claude why."
   exit 0 ;;
 esac
@@ -453,6 +585,16 @@ EOF
       # --all / --mirror push every local branch; --tags alone pushes no branch
       [ -n "$every" ] && targets="$targets$(git -C "$top" for-each-ref --format='%(refname:short)' refs/heads)$nl"
       [ -n "$targets" ] || [ -n "$tags" ] || targets="$cur$nl"
+      # a configured push refspec (remote.<name>.push, e.g. feature/x:main) sends a branch to another
+      # name than the command shows: its destinations count as targets too (0.9.4)
+      case "$remote" in ''|'(repo)') rn=origin ;; *) rn="$remote" ;; esac
+      while IFS= read -r t; do
+        [ -n "$t" ] || continue
+        t="${t#+}"; t="${t##*:}"; t="${t#refs/}"; t="${t#heads/}"
+        [ -n "$t" ] && targets="$targets$t$nl"
+      done <<EOF
+$(git -C "$top" config --get-all "remote.$rn.push" 2>/dev/null)
+EOF
       while IFS= read -r t; do
         [ -n "$t" ] && "$here/../scripts/protected-branch.sh" is "$t" "$top" &&
           blocked="${blocked}push to $t$nl"
@@ -507,7 +649,7 @@ if [ -n "${unparsed:-}" ] || { [ -z "$commits$pushes" ] && printf '%s' "$cmd" | 
   pb="$("$here/../scripts/protected-branch.sh" check "${dir:-${CLAUDE_PROJECT_DIR:-$PWD}}")"
   if [ "${pb%%	*}" = protected ]; then pbr="${pb#*	}"; blocked="${blocked}a git commit / push inside a wrapped command on ${pbr%%	*}$nl"; fi
 fi
-[ -n "$new_files$commits$pushes${unparsed:-}$helper_why" ] || exit 0
+[ -n "$new_files$commits$pushes${unparsed:-}$helper_why$merge_why" ] || exit 0
 
 # --- dev plugin 0.9.5: the commit boundary ----------------------------------------------------------
 # A repo with bug lifecycle records: before Claude commits, the plugin's own staged check decides
@@ -622,7 +764,15 @@ elif [ -n "$stray" ]; then
   emit deny "[platform-guardian] Left out of the commit: these new files are documents, data or plugin working files, not code: $(list "$stray").
 Ono rule: only code goes into a commit unless the employee asks for a file. Stage only the other files (list paths explicitly, not \`git add .\` / \`-A\`) and keep these on disk — don't delete them and don't add them to .gitignore. Then tell the employee in one line which files stayed out. Only if the employee explicitly named a file to include, re-run with that path only: \`PG_INCLUDE_FILES=1 git add <path>\` — the employee then confirms it in a permission prompt; never use it on your own. A project can always commit some paths by listing them in .platform-guardian.json \"commitPaths\"."
 else
-  why="$helper_why"
+  # dev plugin 0.9.7: the employee's ready decision already authorised this exact commit / push (its
+  # prompt said so: "one commit, push of <branch>, draft PR"). Every deny above still applied; only the
+  # second confirmation is dropped. Anything more in the command (a decision, extra files, a merge,
+  # an unreadable part) → asked as before.
+  if [ -n "$commits$pushes" ] && [ -z "$helper_why$merge_why$included${unparsed:-}" ] && delivery_authorised; then
+    printf '{"systemMessage":"%s"}\n' "$(json_esc "[platform-guardian] $( [ -n "$commits" ] && echo "Commit" || echo "Push" ) without a second prompt: your ready decision in the dev plugin already approved this delivery (one commit, push, draft PR). Merge and release still ask you.")"
+    exit 0
+  fi
+  why="$helper_why$merge_why"
   [ -n "$included" ] && why="$why
 • Add non-code files to git: $(list "$included") — approve only if YOU asked for these files."
   [ -n "$commits" ] && why="$why
