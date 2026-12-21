@@ -55,7 +55,7 @@ Long session? Once the context passes ~120k tokens, Guardian suggests closing at
 
 The full map — pipelines, prerequisites, resume probes — is data: [`routing/routes.json`](routing/routes.json).
 
-**Human-only steps** (`/approve-qa-test-plan`, `/qa-signoff`, `/inspect-approve`, `/verify-fix-cycle`, approval status edits, …): Guardian stops and tells you exactly what to type. It never runs them for you.
+**Human-only steps** (`/approve-qa-test-plan`, `/qa-signoff`, `/inspect-approve`, `/verify-fix-cycle` with dev plugin 0.9.6 and older, approval status edits, …): Guardian stops and tells you exactly what to type. It never runs them for you.
 
 ## 🔐 Git rules Guardian follows
 

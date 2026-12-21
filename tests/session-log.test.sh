@@ -113,7 +113,8 @@ mkdir -p "$R/docs"
 printf '# FA\n\n```yaml\nfeature: login\ndd_link:\nsurface: app\nstatus: proposed\n```\n' >"$R/docs/login-feature-analysis.md"
 out="$(echo '{"source":"clear"}' | CLAUDE_PROJECT_DIR="$R" "$HOOK" 2>"$WORK/err")"
 expect_contains "hook has the resume section" "$out" "Unfinished work found in the Ono plugins' documents (scripts/resume-state.sh — apparent stage; the plugin confirms when it runs):"
-expect_contains "hook lists the resume line" "$out" "- ono-mobile-dev-plugin · feature login · feature analysis waiting for approval · next: your step — approve the analysis (status: approved), then /dev-design-start login  [docs/login-feature-analysis.md]"
+# no installed list → the newest dev plugin is assumed (0.9.7: a first draft isn't approved alone)
+expect_contains "hook lists the resume line" "$out" "- ono-mobile-dev-plugin · feature login · analysis written, no design doc yet · next: /dev-design-start login — planning is approved once, after the breakdown  [docs/login-feature-analysis.md]"
 expect_eq "hook writes nothing to stderr" "$(cat "$WORK/err")" ""
 out="$(echo '{}' | PG_RESUME=off CLAUDE_PROJECT_DIR="$R" "$HOOK")"
 case "$out" in *"Unfinished work found"*) fail "PG_RESUME=off removes the section" "$out" ;; *) ok ;; esac

@@ -9,6 +9,10 @@ trap 'rm -rf "$WORK"' EXIT
 # the installed dev plugin's version picks the next steps (0.8.0+: feature review record, /pre-pr)
 printf '{"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"installPath":"/x","version":"0.8.0"}]}}' >"$WORK/dev08.json"
 printf '{"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"installPath":"/x","version":"0.7.7"}]}}' >"$WORK/dev07.json"
+# 0.9.6: approvals through the plugin's prompt; 0.9.7: one planning approval, verification runs itself
+printf '{"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"installPath":"/x","version":"0.9.6"}]}}' >"$WORK/dev096.json"
+printf '{"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"installPath":"/x","version":"0.9.7"}]}}' >"$WORK/dev097.json"
+printf '{"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"installPath":"/x","version":"0.10.0"}]}}' >"$WORK/dev010.json"
 export PG_PLUGINS_FILE="$WORK/dev08.json"
 PASS=0 FAIL=0
 ok() { PASS=$((PASS + 1)); }
@@ -131,16 +135,24 @@ R="$WORK/dev"; repo "$R"
 expect_none "no docs → silent" "$R"
 fa "$R" login proposed
 expect "FA proposed → approval" "$R" "feature login · feature analysis waiting for approval · next: your step — approve the analysis (status: approved), then /dev-design-start login"
+PG_PLUGINS_FILE="$WORK/dev096.json" expect "0.9.6: FA proposed → the plugin's prompt, never a status edit" "$R" "feature analysis waiting for approval · next: /dev-design-start login — it asks for your approval of the analysis first, in a Claude Code prompt (never edit status by hand)"
+PG_PLUGINS_FILE="$WORK/dev097.json" expect "0.9.7: FA draft → the design comes next, approved once later" "$R" "analysis written, no design doc yet · next: /dev-design-start login — planning is approved once, after the breakdown"
+PG_PLUGINS_FILE="$WORK/dev010.json" expect "0.10.0 counts as newer than 0.9.7" "$R" "analysis written, no design doc yet"
+PG_PLUGINS_FILE="$WORK/dev097.json" expect_none "0.9.7: no 'status: approved' advice" "$R" "status: approved"
 fa "$R" login approved
 expect "FA approved → /dev-design-start" "$R" "analysis approved, no design doc yet · next: /dev-design-start login"
 dd "$R" login draft
 expect "DD draft → approval" "$R" "design doc waiting for approval · next: your step — approve the DD"
+PG_PLUGINS_FILE="$WORK/dev096.json" expect "0.9.6: DD draft → the plugin's prompt" "$R" "design doc waiting for approval · next: /dev-feature-start login — it asks for your approval of the design first"
+PG_PLUGINS_FILE="$WORK/dev097.json" expect "0.9.7: DD draft → breakdown next" "$R" "design written, no task breakdown yet · next: /dev-feature-start login — planning is approved once, after the breakdown"
 dd "$R" login approved
 expect "DD approved → /dev-feature-start" "$R" "design approved, no task breakdown yet · next: /dev-feature-start login"
 dp "$R" login draft; tb "$R" login approved
 expect "DP draft → plan approval" "$R" "dev plan + task breakdown waiting for approval"
 dp "$R" login approved; tb "$R" login draft
 expect "TB draft → plan approval" "$R" "dev plan + task breakdown waiting for approval"
+PG_PLUGINS_FILE="$WORK/dev096.json" expect "0.9.6: TB draft → the plugin's prompt" "$R" "dev plan + task breakdown waiting for approval · next: /dev-feature-start login — it asks for your approval in a Claude Code prompt (never edit status by hand)"
+PG_PLUGINS_FILE="$WORK/dev097.json" expect "0.9.7: TB draft → one planning approval" "$R" "planning written, waiting for your approval · next: /dev-feature-start login — it shows the plan and asks for your one planning approval in a Claude Code prompt"
 tb "$R" login approved
 expect "TB approved, no state → T1" "$R" "implementing (0/3 tasks complete) · next: /implement-task login T1"
 state "$R" login complete in-progress ""
@@ -162,7 +174,8 @@ generated_by: create-dev-qa-notes
 status: draft
 ---
 EOF
-expect "handoff draft → sign-off" "$R" "QA notes drafted, waiting for your sign-off"
+expect "handoff draft → sign-off" "$R" "QA notes drafted, waiting for your sign-off · next: your step — check the notes, set status: ready-for-qa"
+PG_PLUGINS_FILE="$WORK/dev097.json" expect "0.9.7: handoff draft → the ready decision prompt" "$R" "QA notes drafted, waiting for your sign-off · next: /create-dev-qa-notes login — it asks for your ready decision in a Claude Code prompt"
 sed -i.bak 's/^status: draft/status: ready-for-qa/' "$R/docs/qa/login-qa-handoff.md"
 expect_none "handoff ready-for-qa → done, silent" "$R"
 # Versioned copy: the shorter (current) path wins.
@@ -274,6 +287,8 @@ w "$B/docs/tasks/bugs/BUG-7.task-state.json" <<'EOF'
 }
 EOF
 expect "all done → verify (human)" "$B" "fix done (cycle 1), not verified yet · next: your step — /verify-fix-cycle bug:BUG-7"
+PG_PLUGINS_FILE="$WORK/dev096.json" expect "0.9.6: verification is still the human's" "$B" "next: your step — /verify-fix-cycle bug:BUG-7"
+PG_PLUGINS_FILE="$WORK/dev097.json" expect "0.9.7: verification runs itself" "$B" "fix done (cycle 1), not verified yet · next: /verify-fix-cycle bug:BUG-7 — it runs the checks itself and asks you only for a manual step"
 w "$B/docs/bugs/BUG-7/verification-c1.md" <<'EOF'
 ---
 status: failed

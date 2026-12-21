@@ -22,9 +22,15 @@ MAX_DOCS=400   # planning docs scanned per repo — bounds hook latency in huge 
 start="${1:-${CLAUDE_PROJECT_DIR:-$PWD}}"
 HERE_RS="$(cd "$(dirname "$0")" && pwd)"   # before any cd: $0 may be relative
 # dev plugin 0.8.0+ (or unknown list): a feature review record + the plugin's own /pre-pr
-case "$("$HERE_RS/dev-plugin.sh" version 2>/dev/null || echo new)" in
+dev_ver="$("$HERE_RS/dev-plugin.sh" version 2>/dev/null || echo new)"
+case "$dev_ver" in
   0.[0-7].*) dev08= ;; *) dev08=1 ;;
 esac
+# 0.9.6+: a planning document is approved through the plugin's own decision prompt (fingerprint-bound),
+# never by editing its status. 0.9.7+: one planning approval for the whole set, written first; the fix
+# cycle's verification runs by itself (the developer is asked only for a manual check)
+case "$dev_ver" in 0.[0-8].*|0.9.[0-5]|0.9.[0-5][!0-9]*) dev096= ;; *) dev096=1 ;; esac
+case "$dev_ver" in 0.[0-8].*|0.9.[0-6]|0.9.[0-6][!0-9]*) dev097= ;; *) dev097=1 ;; esac
 start="$(cd "$start" 2>/dev/null && pwd)" || exit 0   # absolute — the upward walks rely on it
 root="$(git -C "$start" rev-parse --show-toplevel 2>/dev/null)" || root=""
 [ -n "$root" ] || root="$(cd "$start" && pwd)"
@@ -179,13 +185,22 @@ dev_features() {
     if [ -n "$doc" ]; then
       [ "${doc%%	*}" = "ready-for-qa" ] && continue   # handed to QA — done on the dev side
       emit ono-mobile-dev-plugin "feature $feat" "QA notes drafted, waiting for your sign-off" \
-        "your step — check the notes, set status: ready-for-qa" "${doc#*	}"; continue
+        "$( [ -n "$dev096" ] && echo "/create-dev-qa-notes $feat — it asks for your ready decision in a Claude Code prompt" || echo "your step — check the notes, set status: ready-for-qa" )" "${doc#*	}"; continue
     fi
     local tb dp dd fa; tb="$(pick tb)"; dp="$(pick dp)"; dd="$(pick dd)"; fa="$(pick fa)"
     if [ -n "$tb" ]; then
       if [ "${tb%%	*}" != "approved" ] || { [ -n "$dp" ] && [ "${dp%%	*}" != "approved" ]; }; then
-        emit ono-mobile-dev-plugin "feature $feat" "dev plan + task breakdown waiting for approval" \
-          "your step — approve both (status: approved), then /implement-task $feat T1" "${tb#*	}"; continue
+        if [ -n "$dev097" ]; then
+          emit ono-mobile-dev-plugin "feature $feat" "planning written, waiting for your approval" \
+            "/dev-feature-start $feat — it shows the plan and asks for your one planning approval in a Claude Code prompt" "${tb#*	}"
+        elif [ -n "$dev096" ]; then
+          emit ono-mobile-dev-plugin "feature $feat" "dev plan + task breakdown waiting for approval" \
+            "/dev-feature-start $feat — it asks for your approval in a Claude Code prompt (never edit status by hand)" "${tb#*	}"
+        else
+          emit ono-mobile-dev-plugin "feature $feat" "dev plan + task breakdown waiting for approval" \
+            "your step — approve both (status: approved), then /implement-task $feat T1" "${tb#*	}"
+        fi
+        continue
       fi
       ids="$(task_ids "${tb#*	}")"
       states="$(task_states "docs/tasks/$feat-task-state.json")"
@@ -207,16 +222,32 @@ dev_features() {
       fi
     elif [ -n "$dd" ]; then
       if [ "${dd%%	*}" != "approved" ]; then
-        emit ono-mobile-dev-plugin "feature $feat" "design doc waiting for approval" \
-          "your step — approve the DD (status: approved), then /dev-feature-start $feat" "${dd#*	}"
+        if [ -n "$dev097" ]; then   # a first draft isn't approved alone: the breakdown comes next
+          emit ono-mobile-dev-plugin "feature $feat" "design written, no task breakdown yet" \
+            "/dev-feature-start $feat — planning is approved once, after the breakdown" "${dd#*	}"
+        elif [ -n "$dev096" ]; then
+          emit ono-mobile-dev-plugin "feature $feat" "design doc waiting for approval" \
+            "/dev-feature-start $feat — it asks for your approval of the design first, in a Claude Code prompt (never edit status by hand)" "${dd#*	}"
+        else
+          emit ono-mobile-dev-plugin "feature $feat" "design doc waiting for approval" \
+            "your step — approve the DD (status: approved), then /dev-feature-start $feat" "${dd#*	}"
+        fi
       else
         emit ono-mobile-dev-plugin "feature $feat" "design approved, no task breakdown yet" \
           "/dev-feature-start $feat" "${dd#*	}"
       fi
     elif [ -n "$fa" ]; then
       if [ "${fa%%	*}" != "approved" ]; then
-        emit ono-mobile-dev-plugin "feature $feat" "feature analysis waiting for approval" \
-          "your step — approve the analysis (status: approved), then /dev-design-start $feat" "${fa#*	}"
+        if [ -n "$dev097" ]; then
+          emit ono-mobile-dev-plugin "feature $feat" "analysis written, no design doc yet" \
+            "/dev-design-start $feat — planning is approved once, after the breakdown" "${fa#*	}"
+        elif [ -n "$dev096" ]; then
+          emit ono-mobile-dev-plugin "feature $feat" "feature analysis waiting for approval" \
+            "/dev-design-start $feat — it asks for your approval of the analysis first, in a Claude Code prompt (never edit status by hand)" "${fa#*	}"
+        else
+          emit ono-mobile-dev-plugin "feature $feat" "feature analysis waiting for approval" \
+            "your step — approve the analysis (status: approved), then /dev-design-start $feat" "${fa#*	}"
+        fi
       else
         emit ono-mobile-dev-plugin "feature $feat" "analysis approved, no design doc yet" \
           "/dev-design-start $feat" "${fa#*	}"
@@ -271,7 +302,7 @@ dev_bugs() {
     vst="$( [ -f "$ver" ] && get "$(fm "$ver")" status )"
     if [ "$vst" != "passed" ]; then
       emit ono-mobile-dev-plugin "bug $key" "fix done (cycle $cyc), not verified yet" \
-        "your step — /verify-fix-cycle bug:$key (you record pass / fail)" "$plan"; continue
+        "$( [ -n "$dev097" ] && echo "/verify-fix-cycle bug:$key — it runs the checks itself and asks you only for a manual step" || echo "your step — /verify-fix-cycle bug:$key (you record pass / fail)" )" "$plan"; continue
     fi
     if [ ! -f "${d}review-c$cyc.md" ]; then
       emit ono-mobile-dev-plugin "bug $key" "fix verified (cycle $cyc), not reviewed yet" \
