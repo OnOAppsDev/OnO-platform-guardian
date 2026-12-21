@@ -2,6 +2,18 @@
 
 ---
 
+## Session 29 — 2026-12-21 — Dev Plugin 0.9.7 checked → Guardian 0.9.4 released
+
+- Yagil's six points on Dev 0.9.7 (autonomous flows): 0.9.3 double-asked every decision, re-asked the commit / push the ready decision had already authorised, stopped the run (router "Continue?", `/verify-fix-cycle` human-only), and nothing guarded `gh pr merge` / releases. Assessment per point: `docs/dev-097-integration.md`.
+- 0.9.4 (PR #74, tag + release, master = 0.9.4): Guardian stands down on a decision only if the session loaded that dev version and its own guard asks/denies the exact call. The authorised delivery skips the prompt on the guard's "Delivery authorised" answer. Merge / release / `gh alias` are always asked, push refspecs count, router / resume lines match 0.9.6 / 0.9.7.
+- Verified: run-all green (pre-tool-use 306 → 415), integration 35/35 against real 0.9.7 guard code, 20 mutants caught. The independent review found 5 issues and all were fixed, including `Work-Approval.ts` getting no prompt from either hook and a refspec sending an "authorised" push to `main`.
+- Tom gave a standing OK: merge every PR I make once CI is green and release, review still first (memory `official-release-tag`). Email to Yagil (incl. the two guard bugs for his side) in `~/Downloads/2026-12-21-email-yagil-dev-097-guardian.md`; Tom sends it.
+- Open: the live run with both plugins installed (7 steps, end of `docs/dev-097-integration.md`) on Guy's / Ekaterina's machine, Windows included.
+- **Process improvement:** when Guardian hands a check to another plugin, it keys on that plugin's actual answer for the exact input, not on its files being present (memory `delegate-on-answer-not-presence`).
+- **Next session:** results of the live 0.9.4 + 0.9.7 run; Yagil's reply (guard case-sensitivity, refspec, guardian-integration § 12).
+
+---
+
 ## Session 28 — 2026-12-15 — Auto-mode approval block removed → Guardian 0.9.3
 
 - Raz (and others) reported being asked at every approval to switch from auto to normal mode. Traced to Guardian, not the dev plugin: `hooks/pre-tool-use.sh` denied every decision helper in auto mode since 0.9.0, and the router told Claude to ask for Shift+Tab.
