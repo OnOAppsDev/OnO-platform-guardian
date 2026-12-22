@@ -336,6 +336,8 @@ run "$H/work-approval.ts\" approve p.md --by d --fingerprint f && $H/edit-approv
 expect "two decisions in one command → deny" deny "holds 2 decisions"
 run "$H/work-approval.ts\" verify p.md && $H/work-approval.ts\" approve p.md --by d"; expect "verify + approve → one decision, ask" ask "plan: p.md"
 runm auto "$H/work-approval.ts\" approve a.md --by d; $H/lifecycle-lock.ts\" recover bug:B-1"; expect "two decisions in auto → deny" deny "holds 2 decisions"
+runm auto "$H/work-approval.ts\" approve a.md --by d && gh pr merge 3"; expect "no dev 0.9.7 hook: decision + merge → deny" deny "a merge, a release or a command alias"
+runm auto "$H/work-approval.ts\" approve a.md --by d --reason \"then gh pr merge 3\""; expect "no dev hook: a merge only in --reason → Guardian's own prompt" ask "record a plan approval"
 
 # second review 2026-12-09: words bash gives the helper that the text doesn't show → no values
 run "$H/bug-transition.ts\" apply close bug:X --by Alice >out --by Mallory"; expect "redirect, then more words → no values" ask "couldn't read this call exactly" 'as "Alice"'
@@ -636,7 +638,36 @@ runm bypassPermissions "$H/work-approval.ts\" approve p.md --by d --fingerprint 
 runm someFutureMode "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "0.9.7: unknown mode still denied" deny
 runm auto "$H/work-approval.ts\" approve a.md --by d; $H/lifecycle-lock.ts\" recover bug:B-1"; expect "0.9.7: two decisions still denied" deny "holds 2 decisions"
 runm auto "S=\"/p/scripts/work-approval.ts\"; node --no-warnings \"\$S\" approve p.md --by d"; expect "0.9.7: a call Guardian can't read → still asked" ask "couldn't read this call exactly"
-runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f && gh pr merge 3"; expect "0.9.7: decision + merge → the merge is still asked" ask "Merge a pull request"
+# 0.9.5: a decision and a merge / release / alias in one command → denied (one click would answer
+# both; dev 0.9.8 asks with only the merge text, so Guardian must not stand down on it)
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f && gh pr merge 3"; expect "decision + merge → deny (one click, two decisions)" deny "a merge, a release or a command alias"
+MERGEASK='{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Merge a pull request — a separate decision"}}'
+answer "$MERGEASK"
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f && gh pr merge 3"; expect "dev 0.9.8 asks only about the merge → still deny" deny "holds a dev plugin decision"
+runm auto "$H/bug-transition.ts\" apply close bug:B-1 --expect t --by d; gh release create v1"; expect "decision + release → deny" deny "holds a dev plugin decision"
+runm auto "$H/edit-approval.ts\" approve bug:B-1 --by d --plan-fingerprint sha256:ab
+gh pr merge 3"; expect "decision + merge on the next line → deny" deny "holds a dev plugin decision"
+runm auto "$H/qa-handoff-gate.ts\" approve bug:B-1 --by d && gh alias set m 'pr merge'"; expect "decision + gh alias set → deny" deny "holds a dev plugin decision"
+runm auto "bash -c 'node /p/scripts/work-approval.ts approve p.md --by d && gh pr merge 3'"; expect "decision + merge inside bash -c → deny" deny "holds a dev plugin decision"
+runm auto "$H/Work-Approval.ts\" approve p.md --by d --fingerprint f && gh pr merge 3"; expect "mis-spelled decision + merge → deny" deny "holds a dev plugin decision"
+# the dev plugin asks about something else (0.9.8: a merge only mentioned in an argument) → one prompt
+# that may never name the decision → refused; Guardian stands down only on its "ONO DECISION" ask
+runm auto "$H/work-approval.ts\" approve p.md --by d --reason \"then gh pr merge 3\" --fingerprint f"; expect "dev asks only about a merge mentioned in --reason → deny" deny "about something else"
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f; echo \"next: gh pr merge 3\""; expect "dev asks only about a merge in an echo → deny" deny "about something else"
+runm auto "$H/feature-questions.ts\" accept login --by d && gh pr merge 3"; expect "feature-questions decision + merge → deny" deny "holds a dev plugin decision"
+runm auto "$H/bug-verification.ts\" record bug:B-1 --by d; gh release create v1"; expect "bug-verification record + release → deny" deny "holds a dev plugin decision"
+runm auto "$H/feature-questions.ts\" accept login --by d --reason \"then gh pr merge 3\""; expect "feature-questions with a merge only in --reason, dev asks merge-only → deny" deny "about something else"
+runm auto "$H/bug-verification.ts\" record bug:B-1 --by d --note \"gh release create v1\""; expect "bug-verification with a release in --note, dev asks other → deny" deny "about something else"
+answer '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Runs inline code"}}'
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "dev asks with any other text → deny" deny "about something else"
+answer '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Merge (ONO DECISION — x)"}}'
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "ONO DECISION not at the start of the reason → deny" deny "about something else"
+answer '{}'
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f && gh pr view 3"; expect "decision + reading a PR → Guardian's own prompt" ask "record a plan approval"
+runm auto "$H/feature-questions.ts\" accept login --by d && gh pr view 3"; expect "feature-questions + reading a PR → nothing from Guardian" none
+runm auto "git log | grep \"feature-questions.ts accept\""; expect "a grep that mentions feature-questions accept → nothing" none
+answer "$ASK"
+runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "dev asks with ONO DECISION → Guardian silent" none
 answer "$DENY"
 runm auto "$H/work-approval.ts\" approve p.md --by d --fingerprint f"; expect "0.9.7: the dev guard denies → Guardian silent (its deny wins)" none
 # review 2026-12-21: a spelling the dev guard misses (case-insensitive disk) must still get a prompt
