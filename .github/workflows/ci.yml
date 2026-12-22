@@ -41,7 +41,9 @@ jobs:
           for f in .claude-plugin/plugin.json hooks/hooks.json routing/*.json; do
             jq -e . "$f" >/dev/null || { echo "invalid JSON: $f"; exit 1; }
           done
+      # Below the job's 15-minute cancel, so a stalled suite fails with its log kept (a cancelled job keeps none).
       - run: tests/run-all.sh
+        timeout-minutes: 12
 
   version:
     name: Version bumped when plugin files change
