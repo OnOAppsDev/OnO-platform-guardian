@@ -119,12 +119,25 @@ else
   c="node --no-warnings \"$DP/scripts/edit-approval.ts\" approve bug:BUG-43 --root . --by \"dana d@x\" --plan-fingerprint sha256:ab"
   is "0.9.7 plan + fix-cycle approval: Guardian silent" "[$(hook "$c" auto)]" "[]"
   is "0.9.7 plan + fix-cycle approval: the dev plugin asks" "$(dhook "$c" auto)" "ask"
+  # Bug-Transition.ts runs the real helper on a case-insensitive disk: 0.9.7's guard missed it, so
+  # Guardian asks; 0.9.8+ denies any other spelling itself, so Guardian stands down. Never no answer.
   c="node --no-warnings \"$DP/scripts/Bug-Transition.ts\" apply close bug:BUG-43 --root . --expect t --by d"
-  is "0.9.7 a spelling the dev guard misses (Bug-Transition.ts) → Guardian asks" "$(hook "$c" auto)" "ask | "
+  if [ "$(dhook "$c" auto)" = deny ]; then
+    is "0.9.8+ a mis-spelled helper (Bug-Transition.ts): denied by the dev plugin, Guardian silent" "[$(hook "$c" auto)]" "[]"
+  else
+    is "0.9.7 a spelling the dev guard misses (Bug-Transition.ts) → Guardian asks" "$(hook "$c" auto)" "ask | "
+  fi
   devrec /old/ono-mobile-dev-plugin/0.9.6
   c="node --no-warnings \"$DP/scripts/bug-transition.ts\" apply reactivate bug:BUG-44 --root . --expect t --by \"dana d@x\" --reason needed"
   is "0.9.7 installed, but the session runs an older one → Guardian asks" "$(hook "$c" auto)" "ask | "
   devrec "$DP"
+  # a merge only mentioned in a decision's --reason: 0.9.8's guard asks with merge text only → Guardian
+  # refuses (one click must name the decision); 0.9.7 asks "ONO DECISION —" → Guardian stands down
+  c="node --no-warnings \"$DP/scripts/bug-transition.ts\" apply reactivate bug:BUG-44 --root . --expect t --by \"dana d@x\" --reason \"then gh pr merge 5\""
+  case "$(jq -cn --arg c "$c" --arg d "$F" '{session_id:"s",cwd:$d,permission_mode:"auto",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c}}' | PATH="$(dirname "$(command -v "$NODE")"):$PATH" CLAUDE_PLUGIN_ROOT="$DP" bash "$DP/hooks/confirm-decision-calls.sh" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" in
+    "ONO DECISION"*) is "decision with a merge in --reason: the dev prompt names it → Guardian silent" "[$(hook "$c" auto)]" "[]" ;;
+    *) is "decision with a merge in --reason: the dev prompt doesn't name it → Guardian denies" "$(hook "$c" auto)" "deny | " ;;
+  esac
   c="S=$DP/scripts/bug-transition.ts; node \$S apply close bug:BUG-43 --expect t --by d"
   is "0.9.7 a decision through a variable: denied by the dev plugin" "$(dhook "$c" auto)" "deny"
 fi
@@ -155,6 +168,8 @@ if [ -n "$DEV097" ]; then
   echo a >"$F/src/a.kt"; git -C "$F" add -A; git -C "$F" commit -qm base; git -C "$F" switch -qc feature/cart
   printf '{"tasks":{"T1":{"state":"complete","execution":{"baseline":{"branch":"feature/cart"}}}}}\n' >"$F/docs/tasks/cart-task-state.json"
   echo b >>"$F/src/a.kt"; git -C "$F" add src/a.kt
+  # a real origin: 0.9.8+ resolves the push destination from git config and refuses an unconfigured remote
+  git init -q --bare "$WORK/origin.git"; git -C "$F" remote add origin "$WORK/origin.git"
   hj() { # hj CMD [MODE] → Guardian's raw output
     jq -cn --arg c "$1" --arg d "$F" --arg m "${2:-auto}" \
       '{session_id:"s",cwd:$d,permission_mode:$m,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c}}' \
@@ -172,11 +187,24 @@ if [ -n "$DEV097" ]; then
   is "0.9.7 ready → commit --amend is asked" "$(hj 'git commit --amend -m x')" '"permissionDecision":"ask"'
   is "0.9.7 ready → gh pr merge is asked" "$(hj 'gh pr merge 12 --squash')" '"permissionDecision":"ask"'
   is "0.9.7 ready → gh release create is asked" "$(hj 'gh release create v1.2.0')" '"permissionDecision":"ask"'
+  c="node --no-warnings \"$S7/scripts/work-approval.ts\" approve docs/x.md --by \"dana d@x\" --fingerprint sha256:ab && gh pr merge 12"
+  is "0.9.7 decision + merge in one command → denied (one click, two decisions)" "$(hj "$c")" '"permissionDecision":"deny"'
   is "0.9.7 ready → gh pr merge in bypass mode is denied" "$(hj 'gh pr merge 12' bypassPermissions)" '"permissionDecision":"deny"'
   is "0.9.7 ready → the draft PR needs nothing from Guardian" "[$(hj 'gh pr create --draft --base "main" --title "feat(cart): add" --body-file "/tmp/b.md"')]" "[]"
   git -C "$F" config remote.origin.push refs/heads/feature/cart:refs/heads/main
   is "0.9.7 ready, but a push refspec sends the branch to main → denied" "$(hj 'git push origin feature/cart')" '"permissionDecision":"deny"'
   git -C "$F" config --unset remote.origin.push
+  # RC-F1 (dev plugin, fix planned for 0.9.9): the authorised commit is exactly `git commit -m "<msg>"`.
+  # A Co-Authored-By trailer (second -m, or a heredoc message) falls outside it → asked once, never silent.
+  c="git commit -m 'feat(cart): add' -m 'Co-Authored-By: C <n@a.com>'"
+  is "0.9.7 ready → commit with a trailer (-m -m) is asked once (RC-F1)" "$(hj "$c")" '"permissionDecision":"ask"'
+  c="git commit -m \"\$(cat <<'MSG'
+feat(cart): add
+
+Co-Authored-By: C <n@a.com>
+MSG
+)\""
+  is "0.9.7 ready → commit with a heredoc message is asked once (RC-F1)" "$(hj "$c")" '"permissionDecision":"ask"'
   ready done false
   is "0.9.7 ready decision but not ready_for_pr → the push is asked" "$(hj 'git push -u origin feature/cart')" '"permissionDecision":"ask"'
   ready done true

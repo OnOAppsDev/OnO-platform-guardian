@@ -167,9 +167,25 @@ dev_guard() {
 # dev_asks → exit 0 when the dev plugin's guard itself asks or denies this exact call: only then does
 # its prompt (or refusal) cover it, so Guardian may leave the decision to it (a spelling its guard
 # misses — e.g. Work-Approval.ts on a case-insensitive disk — gets Guardian's prompt as before).
+# Its ask covers the decision only when it is about the decision: its reason starts with its own
+# "ONO DECISION —" summary (0.9.7, 0.9.8). Dev 0.9.8 checks merges first and asks with only the merge
+# text, also for a merge that is just mentioned (0.9.5, found in review) — that is no decision prompt.
 dev_asks() {
   dev_guard || return 1
-  case "$dev_out" in *'"permissionDecision":"ask"'*|*'"permissionDecision":"deny"'*) return 0 ;; esac
+  case "$dev_out" in
+    *'"permissionDecision":"deny"'*|*'"permissionDecision":"ask","permissionDecisionReason":"ONO DECISION'*) return 0 ;;
+  esac
+  return 1
+}
+# dev_asks_other → exit 0 when the dev plugin's guard asks about this command, but not about its decision.
+# A future guard that formats its answer differently matches no decision ask → every decision is
+# refused here: fails closed and loudly (integration test), never a silent decision.
+other_ask_msg="[platform-guardian] Blocked: this command holds a dev plugin decision, and the dev plugin's prompt for it is about something else (a merge, a release, an alias or other code — even one only mentioned in the command). One click must name the decision it records.
+Run the decision as its own plain command, with nothing else in it or in its arguments, then anything else separately."
+dev_asks_other() {
+  dev_guard || return 1
+  dev_asks && return 1
+  case "$dev_out" in *'"permissionDecision":"ask"'*) return 0 ;; esac
   return 1
 }
 # delivery_authorised → exit 0 when the dev plugin's guard says this exact command is the delivery the
@@ -291,6 +307,13 @@ Tell the employee in one line: switch to normal or auto mode (Shift+Tab) and ans
   # for both hooks, and which hook's text it shows isn't documented — so Guardian adds no second
   # text for a call it read exactly. Its denies above (no-prompt modes, two decisions) still apply.
   [ -n "$readable" ] && dev_asks && helper_why=""
+  # the dev plugin asks about something else in this command (a merge or release, even one only
+  # mentioned in an argument): Claude Code shows one prompt and its text may be that one, which never
+  # names the decision. One click must name what it decides → refused, run the decision on its own.
+  if dev_asks_other; then
+    emit deny "$other_ask_msg"
+    exit 0
+  fi
 fi
 
 # --- merge and release: never covered by any plugin approval (0.9.4) --------------------------------
@@ -330,6 +353,21 @@ fi
 if has "${cp}(gh|glab)${q}[[:space:]]+${fl}${q}alias${q}[[:space:]]+${fl}${q}(set|import)${q}([[:space:];&|)\"']|\$)"; then
   merge_why="$merge_why
 • Create a command alias — it could later run a merge or a release that Guardian can't see. Approve only if YOU asked for this alias."
+fi
+# the dev plugin's decisions Guardian doesn't ask for itself (its own hook does) count here too
+other_dec="(feature-questions(\\.ts)?${q}[[:space:]]$w(answer|accept|withdraw|reopen|clear-mandatory|import)|bug-verification(\\.ts)?${q}[[:space:]]${w}record)"
+# …and get the same rule as Guardian's own: the plugin's prompt must be its decision summary
+if has "$other_dec" && dev_asks_other; then
+  emit deny "$other_ask_msg"
+  exit 0
+fi
+# a decision and a merge / release / alias in one command: one click would answer both, and dev plugin
+# 0.9.8's guard asks with only the merge text (its merge check runs first), so Guardian would stand
+# down on a prompt that never names the decision (0.9.5, found in review). Same rule as two decisions.
+if [ -n "$merge_why" ] && { [ -n "$helper" ] || has "$other_dec"; }; then
+  emit deny "[platform-guardian] Blocked: one command holds a dev plugin decision and a merge, a release or a command alias, and one click would answer both.
+Each is the employee's own decision. Run them one at a time, each as its own command."
+  exit 0
 fi
 if [ -n "$merge_why" ]; then
   mode="$(json_str permission_mode)"

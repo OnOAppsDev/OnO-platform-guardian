@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.9.5] — 2026-12-22
+
+**Verified against Dev Plugin 0.9.8** (PR #74, merged `fbd49eb`: security hardening from Guardian 0.9.4's review, merge / release approval in the dev plugin too). Requested by Yagil (email, 2026-12-22).
+
+- **One click always names the decision it records.** Dev 0.9.8 checks merges and releases first and then asks with only "Merge a pull request — a separate decision…", also when the merge is just mentioned (`--reason "then gh pr merge 5"`, an `echo`). Guardian 0.9.4 stood down on any dev ask, so in a command that also held a decision (`work-approval.ts approve … && gh pr merge 5`) the one prompt never named the decision, and one Yes recorded it (dev 0.9.7 denied this). Now Guardian leaves a decision to the dev plugin only when the plugin denies it or asks with its own decision summary (the reason starts "ONO DECISION —"). If the plugin asks about anything else in that command, Guardian refuses it ("run the decision as its own plain command"); the same for `feature-questions` / `bug-verification record` decisions, which only the dev plugin asks for. A decision (also `feature-questions` answer / accept / … and `bug-verification record`) together with a merge, release or alias in one command is refused with any dev version, the same rule as two decisions in one command. Found in the three independent reviews.
+
+- **Why a release at all:** CI and the daily drift job run `check-routes.sh --strict`, which fails while `routes.json` says 0.9.7 and the marketplace ships 0.9.8. `verifiedAgainst` → `ono-mobile-dev-plugin` 0.9.8 (check-routes `--strict`: 0 errors, 0 drift); `routing/` is a shipped folder, so the version goes up.
+- **Checked with the real 0.9.8 code** (`tests/dev-plugin-integration.sh`, 39/39 on 0.9.8 and on 0.9.7):
+  - A mis-spelled decision helper (`Bug-Transition.ts`): 0.9.8's guard denies it, Guardian stands down on that answer → one deny. 0.9.7: Guardian still asks.
+  - The authorised push: 0.9.8 resolves its destination from git config and refuses a remote that isn't configured; the test repo now has a real `origin` (the two differences Yagil reported, 33/35, were these).
+  - Merge and release: both plugins ask now; Claude Code shows one prompt. Dev 0.9.8 also asks when a merge or release is only mentioned (`grep "gh pr merge"`, a commit message or PR body naming `gh release create`), where Guardian doesn't. A delivery commit or draft PR whose text mentions them gets a prompt. For Yagil.
+  - **RC-F1 (dev plugin, fix planned for 0.9.9):** a delivery commit with a `Co-Authored-By` trailer (a second `-m`, or a heredoc message) isn't the authorised form, so Guardian asks once. Claude Code adds that trailer by default, so expect this on most delivery commits until 0.9.9. Never silent; new tests pin it.
+- Tests: `pre-tool-use.test.sh` 415 → 435 (decision + merge / release / alias in its forms, with and without the dev hook; a merge-only, other-text or misplaced "ONO DECISION" dev answer; look-alikes that stay allowed). Mutation-checked: the old any-ask stand-down, the other-ask refusal and the `feature-questions` / `bug-verification` pattern each removed → caught. `tests/dev-plugin-integration.sh` 35 → 39 checks, on 0.9.7 and 0.9.8.
+
 ## [0.9.4] — 2026-12-21
 
 **Verified against Dev Plugin 0.9.7** (PR #73, merged `a42c30d`: autonomous Bug and Feature Flows), with the changes it needs from Guardian. Requested by Yagil (email, 2026-12-19).
