@@ -2,6 +2,18 @@
 
 ---
 
+## Session 31 — 2026-12-29 — Dev Plugin 0.9.9 checked → Guardian 0.9.6 released
+
+- Merged PR #78 (session 30 log). Its macOS job had twice "failed" at 15 min with no steps and no log: no runner was assigned (queue), not code. The third run passed in 4.5 min.
+- Yagil released Dev 0.9.9 (`ca28c3a`: Bug Intake, Bug Discovery, Dependency Integrity, Jira write confirmations, RC-F1) and wrote "no Guardian change needed". Reproduced his 38/39: the one difference was our test expecting the old RC-F1 ask. A release was still needed: check-routes `--strict` drift, `discoveries.json` required by dev readiness but kept out by our commit guard, and the `jira` key in `.platform-guardian.json`, which the dev plugin reads from the working tree.
+- 0.9.6 (PR #79, tag + release, master = 0.9.6): `verifiedAgainst` 0.9.9; `discoveries.json` in `requiredInPr`; write-guard asks when Claude changes `.platform-guardian.json` → `jira` (denied in bypass / dontAsk and on main / master; read like `JSON.parse`); bugs sent back to QA shown as "waiting for their answer". Integration 45/45 on 0.9.9, 39/39 on 0.9.8; write-guard 106 → 130, resume-state 83 → 88, pre-tool-use 435 → 440, mutation-checked.
+- The independent review found 8 issues: the `discoveries.json` gap (missed because I copied the dev doc's allowlist claim), main asked instead of denied, 4 ways around the `jira` reader, CRLF edits. All fixed; shell writes / symlinks stay a written-down limit.
+- Emails final in `~/Downloads/2026-12-29-email-yagil-dev-099-guardian.md` (read `jira` from the committed file, heredoc commit form, merge-check order, his doc's allowlist claim) and `…-email-ekaterina-windows-099.md` (Windows field test, 6 steps). Tom sends them.
+- **Process improvement:** when another plugin's doc says "Guardian already covers X", check X against Guardian's own rule for that exact path (`requiredInPr` vs stays-out), never only that the path is listed.
+- **Next session:** Ekaterina's Windows results (0.9.6 + 0.9.9); Yagil's reply / Dev 0.9.10 (Boris: task splitting, re-checks; duplicate-search refresh).
+
+---
+
 ## Session 30 — 2026-12-22 — Dev Plugin 0.9.8 checked → Guardian 0.9.5 released
 
 - Merged PR #75 (session 29 log). Yagil released Dev 0.9.8 (`fbd49eb`: P0-1 helper case, P0-2 push destination from git config, merge / release ask in the dev plugin) and wrote "no Guardian release needed". His 33/35 reproduced: both differences were our fixture (no `origin`; `Bug-Transition.ts` now denied by his guard).
