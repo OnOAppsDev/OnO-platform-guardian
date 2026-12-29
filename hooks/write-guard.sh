@@ -62,6 +62,15 @@ deny() {
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$(json_esc "$1")"
   exit 0
 }
+# ask REASON → the employee's own click; where no prompt can show (bypass / dontAsk) → deny
+ask() {
+  case "$(printf '%s' "$payload" | sed -n 's/.*"permission_mode"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)" in
+    bypassPermissions|dontAsk) deny "$1
+This permission mode shows no confirmation prompt, so it was refused — nothing was written. Switch to the default or auto mode (Shift+Tab) if the employee wants it." ;;
+  esac
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$(json_esc "$1")"
+  exit 0
+}
 # Windows: Claude Code sends native paths (C:\repo\a.ts, C:/repo/a.ts, \\?\C:\…). Read as relative,
 # they were joined onto the session folder, and with the session outside the repo the write on a
 # protected branch went through (the dev plugin had the same bug until 0.9.2). Git Bash's own
@@ -96,26 +105,42 @@ esac
 case "$file" in /*) ;; *) file="$cwd/$file" ;; esac
 case "$file" in "$HOME"/.claude/*) exit 0 ;; esac   # Claude's own memory, plans, settings
 
-# dev plugin 0.9.5 (guardian-integration.md § 11 B): a bug's lifecycle record and approval snapshots
-# are written only by the plugin's helpers, and a Bug Work Plan's approval fields only by
-# work-approval.ts / bug-transition.ts — on every branch. Claude writes a new plan (status: draft)
-# and edits its body; it never adds, changes or removes these lines.
-helper_only="[platform-guardian] Blocked: this is written only by the dev plugin's own helpers (Ono rule — the approval and lifecycle record must match what the employee approved)."
-# the match ignores case (macOS / Windows disks do) and `..` / `.` segments (Windows paths are already
-# converted above); only paths that mention bugs/ or ono-locks/ pay for it
-lcfile=""
-case "$file" in *[Bb][Uu][Gg][Ss]/*|*[Oo][Nn][Oo]-[Ll][Oo][Cc][Kk][Ss]/*)
-  lcfile="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]' | sed -e ':a' -e 's#/\./#/#;ta' -e ':b' -e 's#/[^/]*/\.\./#/#;tb')" ;;
-esac
-case "$lcfile" in
-  */docs/bugs/*/bug-disposition.json|*/docs/bugs/*/approvals/*|*/docs/bugs/*/unapproved/*|*/.git/ono-locks/*)
-    deny "$helper_only
-Don't write, fix or delete it. If a check failed or a record looks wrong, report the dev plugin's outcome to the employee and follow its route (\`/analyze-bug <key>\` shows the bug's state; a missing record is restored from git). Lifecycle decisions go through \`bug-transition.ts\` after the employee chooses them." ;;
-  */docs/bugs/*/bug-work-plan.md)
-    # the plan's protected lines before and after this change — the edit applied to the real file
-    # (Edit / MultiEdit: each old_string → new_string, once and everywhere; both must keep them)
-    verdict="$(printf '%s' "$payload" | awk -v tool="$tool" -v path="$file" '
-      function prot(t,   n, i, a, out, l) {
+# protected_change plan|jira → "changed" when this Write / Edit / MultiEdit, applied to the real file
+# (Edit / MultiEdit: each old_string → new_string, once and everywhere; both must keep it) changes the
+# protected part: plan = a Bug Work Plan's approval lines, jira = .platform-guardian.json's "jira" value
+protected_change() {
+  printf '%s' "$payload" | awk -v tool="$tool" -v path="$file" -v mode="$1" '
+      function prot(t) { return mode == "jira" ? jira(t) : planlines(t) }
+      # every top-level "jira" member (JSON.parse decodes \uXXXX in key names and keeps the last
+      # duplicate — all are kept here, so any of them changing counts), whitespace outside strings
+      # dropped; "" when there is none. Text that is not balanced JSON → the whole text.
+      function hexv(h,   i, v) { v = 0; for (i = 1; i <= 4; i++) v = v * 16 + index("0123456789abcdef", tolower(substr(h, i, 1))) - 1; return v }
+      function jira(t,   i, L, c, nx, depth, instr, str, last, lastd, pend, cap, capd, out, vals, v) {
+        L = length(t); depth = 0; instr = 0; pend = 0; cap = 0; vals = ""
+        for (i = 1; i <= L; i++) {
+          c = substr(t, i, 1)
+          if (instr) {
+            if (cap) out = out c
+            if (c == "\\") { nx = substr(t, i + 1, 1); if (cap) out = out nx
+              if (nx == "u") { v = hexv(substr(t, i + 2, 4)); str = str (v >= 32 && v < 127 ? sprintf("%c", v) : "?"); if (cap) out = out substr(t, i + 2, 4); i += 5 }
+              else { str = str (nx == "n" ? "\n" : nx == "t" ? "\t" : nx); i++ }
+              continue }
+            if (c == "\"") { instr = 0; last = str; lastd = depth; pend = 1; continue }
+            str = str c; continue
+          }
+          if (c ~ /[ \t\r\n]/) continue
+          if (c == "\"") { instr = 1; str = ""; if (cap) out = out c; continue }
+          if (c == ":" && pend && !cap && lastd == 1 && last == "jira") { pend = 0; cap = 1; capd = depth; out = ""; continue }
+          pend = 0
+          if (c == "{" || c == "[") { depth++; if (cap) out = out c; continue }
+          if (c == "}" || c == "]") { depth--; if (cap && depth < capd) { cap = 0; vals = vals "|" out } else if (cap) out = out c; continue }
+          if (c == "," && cap && depth == capd) { cap = 0; vals = vals "|" out; continue }
+          if (cap) out = out c
+        }
+        if (instr || depth != 0 || cap) return (t ~ /[^ \t\r\n]/ ? "?" t : "")
+        return vals
+      }
+      function planlines(t,   n, i, a, out, l) {
         n = split(t, a, "\n"); out = ""
         for (i = 1; i <= n; i++) { l = a[i]; sub(/\r$/, "", l); sub(/[ \t]+$/, "", l)
           if (l ~ /^(status|approved_[A-Za-z_]*|lifecycle_record)[ \t]*:/ || l ~ /^\*\*(Replan decided by|History integrity):\*\*/) out = out l "\n" }
@@ -142,11 +167,12 @@ Don't write, fix or delete it. If a check failed or a record looks wrong, report
             if (c == "\"") { s = substr(s, 2); break }
             v = v c; s = substr(s, 2)
           }
+          gsub(/\r/, "", v)   # CRLF files: compare and apply edits on LF text
           if (k == "old_string") { ne++; olds[ne] = v } else if (k == "new_string") news[ne] = v
           else if (k == "content") { content = v; hascontent = 1 }
         }
         cur = ""; exists = 0
-        while ((getline l < path) > 0) { cur = cur l "\n"; exists = 1 }
+        while ((getline l < path) > 0) { sub(/\r$/, "", l); cur = cur l "\n"; exists = 1 }
         before = prot(cur)
         if (tool == "Write") {
           after = prot(content)
@@ -158,9 +184,46 @@ Don't write, fix or delete it. If a check failed or a record looks wrong, report
         one = cur; all = cur
         for (i = 1; i <= ne; i++) { one = repl(one, olds[i], news[i], 0); all = repl(all, olds[i], news[i], 1) }
         print ((prot(one) == before && prot(all) == before) ? "same" : "changed")
-      }')"
+      }'
+}
+
+# dev plugin 0.9.5 (guardian-integration.md § 11 B): a bug's lifecycle record and approval snapshots
+# are written only by the plugin's helpers, and a Bug Work Plan's approval fields only by
+# work-approval.ts / bug-transition.ts — on every branch. Claude writes a new plan (status: draft)
+# and edits its body; it never adds, changes or removes these lines.
+helper_only="[platform-guardian] Blocked: this is written only by the dev plugin's own helpers (Ono rule — the approval and lifecycle record must match what the employee approved)."
+# the match ignores case (macOS / Windows disks do) and `..` / `.` segments (Windows paths are already
+# converted above); only paths that mention bugs/ or ono-locks/ pay for it
+lcfile=""
+case "$file" in *[Bb][Uu][Gg][Ss]/*|*[Oo][Nn][Oo]-[Ll][Oo][Cc][Kk][Ss]/*)
+  lcfile="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]' | sed -e ':a' -e 's#/\./#/#;ta' -e ':b' -e 's#/[^/]*/\.\./#/#;tb')" ;;
+esac
+case "$lcfile" in
+  */docs/bugs/*/bug-disposition.json|*/docs/bugs/*/approvals/*|*/docs/bugs/*/unapproved/*|*/.git/ono-locks/*)
+    deny "$helper_only
+Don't write, fix or delete it. If a check failed or a record looks wrong, report the dev plugin's outcome to the employee and follow its route (\`/analyze-bug <key>\` shows the bug's state; a missing record is restored from git). Lifecycle decisions go through \`bug-transition.ts\` after the employee chooses them." ;;
+  */docs/bugs/*/bug-work-plan.md)
+    # the plan's protected lines before and after this change — the edit applied to the real file
+    # (Edit / MultiEdit: each old_string → new_string, once and everywhere; both must keep them)
+    verdict="$(protected_change plan)"
     [ "$verdict" = changed ] && deny "$helper_only
 This edit adds, changes or removes the Bug Work Plan's \`status\`, \`approved_*\` or \`lifecycle_record\` field, or its \`**Replan decided by:**\` / \`**History integrity:**\` line. Leave those lines exactly as they are and edit only the plan's content. Approval is the employee's answer to the plugin's own question, recorded by \`work-approval.ts approve … --fingerprint\`; lifecycle changes by \`bug-transition.ts apply\`." ;;
+esac
+# dev plugin 0.9.9: the Jira projects it may write to come from .platform-guardian.json "jira", read from
+# the working tree — a team's decision, committed through PR review. Claude adding or changing it on its
+# own (e.g. after the tracker guard refused a project) would authorise the next write → the employee's click.
+case "${file##*/}" in   # any case: macOS / Windows disks ignore it
+  .[Pp][Ll][Aa][Tt][Ff][Oo][Rr][Mm]-[Gg][Uu][Aa][Rr][Dd][Ii][Aa][Nn].[Jj][Ss][Oo][Nn])
+    if [ "$(protected_change jira)" = changed ]; then
+      # on main / master the branch rule below denies every write — never weakened to an ask
+      jd="${file%/*}"; [ -n "$jd" ] || jd=/
+      while [ ! -d "$jd" ] && [ "$jd" != "/" ]; do jd="${jd%/*}"; [ -n "$jd" ] || jd=/; done
+      jl="$("$scripts/protected-branch.sh" check "$jd")"; jb="${jl#*	}"; jb="${jb%%	*}"
+      case "${jl%%	*}:$jb" in
+        protected:[Mm][Aa][Ii][Nn]|protected:[Mm][Aa][Ss][Tt][Ee][Rr]) ;;
+        *) ask "[platform-guardian] This changes which Jira projects the dev plugin may write to from this repository (\`.platform-guardian.json\` → \`jira\`). That is your team's decision, normally made in a reviewed PR. Approve only if you asked for exactly this change." ;;
+      esac
+    fi ;;
 esac
 
 # the nearest existing folder of the file → its repository (the file may not exist yet)

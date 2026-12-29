@@ -112,6 +112,13 @@ mk docs/bugs/ABC-1/.ABC-1.task-state.tmp; run "git add docs/bugs/ABC-1/.ABC-1.ta
 mk docs/reviews/login/x.feature-review.tmp; run "git add docs/reviews/login/x.feature-review.tmp"; expect "review .tmp → stays out" deny
 mk docs/tasks/login-task-state.json; run "git add docs/tasks/login-task-state.json"; expect "task state → still out (not required)" deny
 mk docs/bugs/ABC-1/notes.md; run "git add docs/bugs/ABC-1/notes.md"; expect "other bug file → still out" deny
+# --- 0.9.6: dev plugin 0.9.9's readiness check requires the discoveries record once it exists ---
+for f in docs/bugs/ABC-1/discoveries.json docs/reviews/login/discoveries.json yestvos/YesTVOS/docs/bugs/ABC-1/discoveries.json; do
+  fresh; mk "$f"; run "git add -- $f"; expect "0.9.9 required in the PR: $f" none
+done
+fresh
+mk docs/bugs/ABC-1/clarification.json; run "git add -- docs/bugs/ABC-1/clarification.json"; expect "0.9.9 clarification record → stays out (not required)" deny
+mk docs/bugs/ABC-1/plan-premises.json; run "git add -- docs/bugs/ABC-1/plan-premises.json"; expect "0.9.9 plan premises → stays out (not required)" deny
 mk docs/bugs/ABC-1/state.json; run "git add docs/bugs/ABC-1/state.json"; expect "plugin .json → stays out" deny "state.json"
 mk tool-output.json;       run "git add tool-output.json";   expect "stray .json → deny" deny "tool-output.json"
 mk notes.yaml;             run "git add notes.yaml";         expect "stray .yaml → deny" deny

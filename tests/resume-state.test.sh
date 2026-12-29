@@ -271,6 +271,39 @@ plan draft 1 null
 expect "plan draft → approval via /analyze-bug" "$B" "work plan (cycle 1) waiting for approval · next: /analyze-bug BUG-7"
 plan approved 2 1
 expect "approved_cycle ≠ fix_cycle → approval" "$B" "work plan (cycle 2) waiting for approval"
+# 0.9.9: the ticket states no expected result (bug-report.json evidence, as bug-evidence.ts writes it)
+plan draft 1 null
+w "$B/docs/bugs/BUG-7/bug-report.json" <<'EOF'
+{
+  "schema": 1,
+  "bug_key": "BUG-7",
+  "evidence": {
+    "title": "Badge count wrong",
+    "expected": "",
+    "expected_basis": "unknown",
+    "actual": "shows 0"
+  }
+}
+EOF
+expect "0.9.9 expected unknown, not sent → QA must state it" "$B" "bug BUG-7 · expected behaviour unknown — QA / the owner must state it before the plan can be approved · next: /analyze-bug BUG-7 — it drafts the note back to QA (sent with your click, or given to you to pass on)"
+w "$B/docs/bugs/BUG-7/clarification.json" <<'EOF'
+{
+  "schema": 1,
+  "bug_key": "BUG-7",
+  "operations": [
+    { "op": "comment", "tool": "addOrEditJiraIssueComment", "target": "BUG-7", "payload_sha256": "sha256:ab", "result": "10001" }
+  ]
+}
+EOF
+expect "0.9.9 expected unknown, note sent → waiting for QA's answer" "$B" "bug BUG-7 · expected behaviour unknown — sent back to QA / the owner, waiting for their answer · next: /analyze-bug BUG-7 once they answer"
+sed 's/"unknown"/"ambiguous"/' "$B/docs/bugs/BUG-7/bug-report.json" >"$WORK/br" && mv "$WORK/br" "$B/docs/bugs/BUG-7/bug-report.json"
+expect "0.9.9 expected ambiguous → waiting too" "$B" "waiting for their answer"
+sed 's/"ambiguous"/"clarified"/' "$B/docs/bugs/BUG-7/bug-report.json" >"$WORK/br" && mv "$WORK/br" "$B/docs/bugs/BUG-7/bug-report.json"
+expect "0.9.9 answered (clarified) → back to the approval" "$B" "work plan (cycle 1) waiting for approval · next: /analyze-bug BUG-7"
+sed 's/"clarified"/"unknown"/' "$B/docs/bugs/BUG-7/bug-report.json" >"$WORK/br" && mv "$WORK/br" "$B/docs/bugs/BUG-7/bug-report.json"
+plan approved 1 1
+expect_none "0.9.9 plan already approved → no clarification line" "$B" "expected behaviour unknown"
+rm -f "$B/docs/bugs/BUG-7/bug-report.json" "$B/docs/bugs/BUG-7/clarification.json"
 plan approved 1 1
 expect "approved, no state → T1" "$B" "fixing, cycle 1 (0/2 tasks complete) · next: /implement-task bug:BUG-7 T1"
 w "$B/docs/tasks/bugs/BUG-7.task-state.json" <<'EOF'

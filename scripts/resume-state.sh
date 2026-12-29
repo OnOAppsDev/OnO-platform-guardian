@@ -258,6 +258,13 @@ dev_features() {
 
 # ---------- ono-mobile-dev-plugin: bugs ----------
 
+# expected_unresolved BUGDIR → exit 0 when the bug's evidence snapshot says its expected result is
+# unknown or ambiguous (dev plugin 0.9.9 expected_basis)
+expected_unresolved() {
+  [ -f "${1}bug-report.json" ] || return 1
+  tr -d '\r\n' <"${1}bug-report.json" | grep -Eq '"expected_basis"[[:space:]]*:[[:space:]]*"(unknown|ambiguous)"'
+}
+
 dev_bugs() {
   [ -d docs/bugs ] || return 0
   local d key plan m st cyc acyc ids states done total first ver vst h hm
@@ -280,6 +287,18 @@ dev_bugs() {
           "/analyze-bug $key — it reports what's wrong (never edit the record by hand)" "${d}bug-disposition.json"; continue ;;
     esac
     case "$cyc" in ''|*[!0-9]*) cyc=1 ;; esac
+    # dev plugin 0.9.9: the ticket states no (or an ambiguous) expected result → the plan can't be
+    # approved until QA or the owner states it (EXPECTED_UNRESOLVED); clarification.json = the note was sent
+    if { [ "$st" != "approved" ] || [ "$acyc" != "$cyc" ]; } && expected_unresolved "$d"; then
+      if grep -q '"payload_sha256"' "${d}clarification.json" 2>/dev/null; then
+        emit ono-mobile-dev-plugin "bug $key" "expected behaviour unknown — sent back to QA / the owner, waiting for their answer" \
+          "/analyze-bug $key once they answer — it reads the ticket again" "${d}clarification.json"
+      else
+        emit ono-mobile-dev-plugin "bug $key" "expected behaviour unknown — QA / the owner must state it before the plan can be approved" \
+          "/analyze-bug $key — it drafts the note back to QA (sent with your click, or given to you to pass on)" "${d}bug-report.json"
+      fi
+      continue
+    fi
     # dev plugin ≥ 0.7.4 scaffolds the plan right after the routing confirmation: a cycle-1 draft
     # with no task rows yet is an analysis in progress (routing kept), not a plan awaiting approval
     if [ "$st" != "approved" ] && [ "$cyc" = 1 ] && [ -z "$(task_ids "$plan" 1)" ]; then
