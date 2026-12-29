@@ -295,7 +295,7 @@ dev_bugs() {
           "/analyze-bug $key once they answer — it reads the ticket again" "${d}clarification.json"
       else
         emit ono-mobile-dev-plugin "bug $key" "expected behaviour unknown — QA / the owner must state it before the plan can be approved" \
-          "/analyze-bug $key — it drafts the note back to QA (each Jira step is your click)" "${d}bug-report.json"
+          "/analyze-bug $key — it drafts the note back to QA (sent with your click, or given to you to pass on)" "${d}bug-report.json"
       fi
       continue
     fi

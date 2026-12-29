@@ -285,7 +285,7 @@ w "$B/docs/bugs/BUG-7/bug-report.json" <<'EOF'
   }
 }
 EOF
-expect "0.9.9 expected unknown, not sent → QA must state it" "$B" "bug BUG-7 · expected behaviour unknown — QA / the owner must state it before the plan can be approved · next: /analyze-bug BUG-7 — it drafts the note back to QA"
+expect "0.9.9 expected unknown, not sent → QA must state it" "$B" "bug BUG-7 · expected behaviour unknown — QA / the owner must state it before the plan can be approved · next: /analyze-bug BUG-7 — it drafts the note back to QA (sent with your click, or given to you to pass on)"
 w "$B/docs/bugs/BUG-7/clarification.json" <<'EOF'
 {
   "schema": 1,

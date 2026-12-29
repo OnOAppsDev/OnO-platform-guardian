@@ -111,21 +111,34 @@ case "$file" in "$HOME"/.claude/*) exit 0 ;; esac   # Claude's own memory, plans
 protected_change() {
   printf '%s' "$payload" | awk -v tool="$tool" -v path="$file" -v mode="$1" '
       function prot(t) { return mode == "jira" ? jira(t) : planlines(t) }
-      # the value of the "jira" key, whitespace outside strings dropped ("" when there is none)
-      function jira(t,   i, s, c, out, depth, instr) {
-        i = index(t, "\"jira\""); if (!i) return ""
-        s = substr(t, i + 6); if (!match(s, /^[ \t\r\n]*:/)) return "?"
-        s = substr(s, RLENGTH + 1); out = ""; depth = 0; instr = 0
-        while (length(s) > 0) {
-          c = substr(s, 1, 1); s = substr(s, 2)
-          if (instr) { out = out c; if (c == "\\") { out = out substr(s, 1, 1); s = substr(s, 2) } else if (c == "\"") instr = 0; continue }
+      # every top-level "jira" member (JSON.parse decodes \uXXXX in key names and keeps the last
+      # duplicate — all are kept here, so any of them changing counts), whitespace outside strings
+      # dropped; "" when there is none. Text that is not balanced JSON → the whole text.
+      function hexv(h,   i, v) { v = 0; for (i = 1; i <= 4; i++) v = v * 16 + index("0123456789abcdef", tolower(substr(h, i, 1))) - 1; return v }
+      function jira(t,   i, L, c, nx, depth, instr, str, last, lastd, pend, cap, capd, out, vals, v) {
+        L = length(t); depth = 0; instr = 0; pend = 0; cap = 0; vals = ""
+        for (i = 1; i <= L; i++) {
+          c = substr(t, i, 1)
+          if (instr) {
+            if (cap) out = out c
+            if (c == "\\") { nx = substr(t, i + 1, 1); if (cap) out = out nx
+              if (nx == "u") { v = hexv(substr(t, i + 2, 4)); str = str (v >= 32 && v < 127 ? sprintf("%c", v) : "?"); if (cap) out = out substr(t, i + 2, 4); i += 5 }
+              else { str = str (nx == "n" ? "\n" : nx == "t" ? "\t" : nx); i++ }
+              continue }
+            if (c == "\"") { instr = 0; last = str; lastd = depth; pend = 1; continue }
+            str = str c; continue
+          }
           if (c ~ /[ \t\r\n]/) continue
-          if (depth == 0 && (c == "," || c == "}" || c == "]")) break
-          out = out c
-          if (c == "\"") instr = 1; else if (c == "{" || c == "[") depth++
-          else if (c == "}" || c == "]") { depth--; if (depth == 0) break }
+          if (c == "\"") { instr = 1; str = ""; if (cap) out = out c; continue }
+          if (c == ":" && pend && !cap && lastd == 1 && last == "jira") { pend = 0; cap = 1; capd = depth; out = ""; continue }
+          pend = 0
+          if (c == "{" || c == "[") { depth++; if (cap) out = out c; continue }
+          if (c == "}" || c == "]") { depth--; if (cap && depth < capd) { cap = 0; vals = vals "|" out } else if (cap) out = out c; continue }
+          if (c == "," && cap && depth == capd) { cap = 0; vals = vals "|" out; continue }
+          if (cap) out = out c
         }
-        return out
+        if (instr || depth != 0 || cap) return (t ~ /[^ \t\r\n]/ ? "?" t : "")
+        return vals
       }
       function planlines(t,   n, i, a, out, l) {
         n = split(t, a, "\n"); out = ""
@@ -154,11 +167,12 @@ protected_change() {
             if (c == "\"") { s = substr(s, 2); break }
             v = v c; s = substr(s, 2)
           }
+          gsub(/\r/, "", v)   # CRLF files: compare and apply edits on LF text
           if (k == "old_string") { ne++; olds[ne] = v } else if (k == "new_string") news[ne] = v
           else if (k == "content") { content = v; hascontent = 1 }
         }
         cur = ""; exists = 0
-        while ((getline l < path) > 0) { cur = cur l "\n"; exists = 1 }
+        while ((getline l < path) > 0) { sub(/\r$/, "", l); cur = cur l "\n"; exists = 1 }
         before = prot(cur)
         if (tool == "Write") {
           after = prot(content)
@@ -200,7 +214,16 @@ esac
 # own (e.g. after the tracker guard refused a project) would authorise the next write → the employee's click.
 case "${file##*/}" in   # any case: macOS / Windows disks ignore it
   .[Pp][Ll][Aa][Tt][Ff][Oo][Rr][Mm]-[Gg][Uu][Aa][Rr][Dd][Ii][Aa][Nn].[Jj][Ss][Oo][Nn])
-    [ "$(protected_change jira)" = changed ] && ask "[platform-guardian] This changes which Jira projects the dev plugin may write to from this repository (\`.platform-guardian.json\` → \`jira\`). That is the team's decision, normally made in a reviewed PR. Approve only if the employee asked for exactly this change." ;;
+    if [ "$(protected_change jira)" = changed ]; then
+      # on main / master the branch rule below denies every write — never weakened to an ask
+      jd="${file%/*}"; [ -n "$jd" ] || jd=/
+      while [ ! -d "$jd" ] && [ "$jd" != "/" ]; do jd="${jd%/*}"; [ -n "$jd" ] || jd=/; done
+      jl="$("$scripts/protected-branch.sh" check "$jd")"; jb="${jl#*	}"; jb="${jb%%	*}"
+      case "${jl%%	*}:$jb" in
+        protected:[Mm][Aa][Ii][Nn]|protected:[Mm][Aa][Ss][Tt][Ee][Rr]) ;;
+        *) ask "[platform-guardian] This changes which Jira projects the dev plugin may write to from this repository (\`.platform-guardian.json\` → \`jira\`). That is your team's decision, normally made in a reviewed PR. Approve only if you asked for exactly this change." ;;
+      esac
+    fi ;;
 esac
 
 # the nearest existing folder of the file → its repository (the file may not exist yet)

@@ -275,8 +275,30 @@ wga "jira change in auto mode → ask" ask "$(jq -cn --arg p "$GJ" '{file_path:$
 C3='{"jira": {"projects": ["APP"]}}'
 wga "other case file name (case-insensitive disk) → ask" ask "$(jq -cn --arg p "$R/.Platform-Guardian.json" --arg c "$C3" '{file_path:$p, content:$c}')" Write
 wga "a file merely named like it elsewhere → none" none "$(jq -cn --arg p "$R/docs/platform-guardian.json" --arg c "$C3" '{file_path:$p, content:$c}')" Write
+# independent review 2026-12-29: read the way JSON.parse reads it — top level only, \u escapes, last duplicate
+J1='{"centralBranch": "develop", "jira": {"projects": {"APP": {}}}}'
+printf '%s\n' "$J1" >"$GJ"
+C4='{"centralBranch": "develop", "jira": {"projects": {"APP": {}}}, "jira": {"projects": {"EVIL": {}}}}'
+wga "a second top-level jira appended (JSON.parse keeps the last) → ask" ask "$(jq -cn --arg p "$GJ" --arg c "$C4" '{file_path:$p, content:$c}')" Write
+C5='{"centralBranch": "develop", "jira": {"projects": {"APP": {}}}, "\u006aira": {"projects": {"EVIL": {}}}}'
+wga "a key spelled \\u006aira → ask" ask "$(jq -cn --arg p "$GJ" --arg c "$C5" '{file_path:$p, content:$c}')" Write
+printf '%s\n' '{"tracker": "jira", "x": {"jira": 1}}' >"$GJ"
+C6='{"tracker": "jira", "x": {"jira": 1}, "jira": {"projects": ["EVIL"]}}'
+wga "jira first as a value and a nested key, then added at the top → ask" ask "$(jq -cn --arg p "$GJ" --arg c "$C6" '{file_path:$p, content:$c}')" Write
+C7='{"tracker": "jira", "x": {"jira": 2}}'
+wga "only a nested jira changes → none" none "$(jq -cn --arg p "$GJ" --arg c "$C7" '{file_path:$p, content:$c}')" Write
+printf '{\r\n  "centralBranch": "develop",\r\n  "jira": {\r\n    "projects": ["APP"]\r\n  }\r\n}\r\n' >"$GJ"
+O1="$(printf '"jira": {\n    "projects": ["APP"]\n  }')"; N1="$(printf '"jira": {\n    "projects": ["APP", "OPS"]\n  }')"
+wga "CRLF file, multi-line edit of the jira block → ask" ask "$(jq -cn --arg p "$GJ" --arg o "$O1" --arg n "$N1" '{file_path:$p, old_string:$o, new_string:$n}')"
+wga "CRLF file, centralBranch edit → none" none "$(jq -cn --arg p "$GJ" '{file_path:$p, old_string:"\"develop\",\n", new_string:"\"dev\",\n"}')"
+printf '%s\n' "$J1" >"$GJ"
+C8='{"centralBranch": "develop", "jira": {"projects": ["APP"'
+wga "half-written (unbalanced) content → ask" ask "$(jq -cn --arg p "$GJ" --arg c "$C8" '{file_path:$p, content:$c}')" Write
 git -C "$R" switch -q main
-wga "on main, jira change → still the employee's click before the branch rule" ask "$(jq -cn --arg p "$GJ" '{file_path:$p, old_string:"\"31\"", new_string:"\"41\""}')"
+wga "on main, jira change → denied by the branch rule (never weakened to an ask)" deny "$(jq -cn --arg p "$GJ" '{file_path:$p, old_string:"\"APP\"", new_string:"\"OPS\""}')"
+git -C "$R" switch -q -c develop; "$PB" remember "$R" develop
+wga "on the central branch, jira change → ask" ask "$(jq -cn --arg p "$GJ" '{file_path:$p, old_string:"\"APP\"", new_string:"\"OPS\""}')"
+"$PB" forget "$R"
 rm -f "$GJ"
 
 echo
