@@ -140,6 +140,20 @@ else
   esac
   c="S=$DP/scripts/bug-transition.ts; node \$S apply close bug:BUG-43 --expect t --by d"
   is "0.9.7 a decision through a variable: denied by the dev plugin" "$(dhook "$c" auto)" "deny"
+  # 0.9.9: a bug plan never approved, with no evidence snapshot → the dev plugin denies its approval
+  # (the expected result's source is unknown); Guardian stands down on that deny, adds nothing
+  if grep -q planApprovalWithoutEvidence "$DP/hooks/lib/decision-call-guard.mjs"; then
+    mkdir -p "$F/docs/bugs/BUG-45"; sed 's/BUG-43/BUG-45/g' "$F/docs/bugs/BUG-43/bug-work-plan.md" >"$F/docs/bugs/BUG-45/bug-work-plan.md"
+    c="node --no-warnings \"$DP/scripts/work-approval.ts\" approve docs/bugs/BUG-45/bug-work-plan.md --by \"dana d@x\" --fingerprint sha256:ab"
+    is "0.9.9 plan approval without an evidence snapshot: denied by the dev plugin" "$(dhook "$c" auto)" "deny"
+    is "0.9.9 plan approval without an evidence snapshot: Guardian silent" "[$(hook "$c" auto)]" "[]"
+    rm -rf "$F/docs/bugs/BUG-45"
+    # a Jira write through the REST API: the dev plugin refuses it (only its MCP tracker guard checks
+    # writes); Guardian never allows it on its side
+    c="curl -s -X POST https://acme.atlassian.net/rest/api/3/issue/BUG-43/comment -d @c.json"
+    is "0.9.9 Jira REST write from the shell: denied by the dev plugin" "$(dhook "$c" auto)" "deny"
+    case "$(hook "$c" auto)" in allow*) bad "0.9.9 Jira REST write: Guardian never allows it" ;; *) ok "0.9.9 Jira REST write: Guardian never allows it" ;; esac
+  fi
 fi
 is "bug-transition apply in bypass mode → denied" "$(hook "node $DP/scripts/bug-transition.ts apply reactivate bug:BUG-44 --expect t --by dana" bypassPermissions)" "deny | "
 is "rm the lifecycle record → denied" "$(hook 'rm docs/bugs/BUG-44/bug-disposition.json')" "deny | "
@@ -194,10 +208,18 @@ if [ -n "$DEV097" ]; then
   git -C "$F" config remote.origin.push refs/heads/feature/cart:refs/heads/main
   is "0.9.7 ready, but a push refspec sends the branch to main → denied" "$(hj 'git push origin feature/cart')" '"permissionDecision":"deny"'
   git -C "$F" config --unset remote.origin.push
-  # RC-F1 (dev plugin, fix planned for 0.9.9): the authorised commit is exactly `git commit -m "<msg>"`.
-  # A Co-Authored-By trailer (second -m, or a heredoc message) falls outside it → asked once, never silent.
+  # RC-F1: 0.9.7 / 0.9.8 authorise exactly `git commit -m "<msg>"` — a Co-Authored-By trailer (second -m)
+  # falls outside it → asked once, never silent. 0.9.9 authorises one or more -m (and \" inside a message):
+  # the plugin's guard allows it, so Guardian adds no prompt. A heredoc message stays outside in both.
   c="git commit -m 'feat(cart): add' -m 'Co-Authored-By: C <n@a.com>'"
-  is "0.9.7 ready → commit with a trailer (-m -m) is asked once (RC-F1)" "$(hj "$c")" '"permissionDecision":"ask"'
+  if [ "$(dhook "$c" auto "$S7")" = allow ]; then
+    is "0.9.9 ready → commit with a trailer (-m -m) needs no second prompt (RC-F1 fixed)" "$(hj "$c")" '"systemMessage":"[platform-guardian] Commit without a second prompt'
+    c='git commit -m "fix(cart): handle \"SAVE10\"" -m "Co-Authored-By: C <n@a.com>"'
+    is "0.9.9 ready → \\\" inside the message is the delivery form, no second prompt" "$(hj "$c")" '"systemMessage":"[platform-guardian] Commit without a second prompt'
+    is "0.9.9 ready → commit -m x -F file (not the delivery form) is asked" "$(hj 'git commit -m x -F msg.txt')" '"permissionDecision":"ask"'
+  else
+    is "0.9.7 ready → commit with a trailer (-m -m) is asked once (RC-F1)" "$(hj "$c")" '"permissionDecision":"ask"'
+  fi
   c="git commit -m \"\$(cat <<'MSG'
 feat(cart): add
 

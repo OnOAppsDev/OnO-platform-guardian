@@ -246,6 +246,39 @@ wgj "new plan, no status → none" none "$(jq -cn --arg p "$N9" '{file_path:$p, 
 wgj "new plan born approved → deny" deny "$(jq -cn --arg p "$N9" '{file_path:$p, content:"---\nstatus: approved\napproved_by: x\n---\n"}')" Write
 wgj "a feature doc's status isn't this guard's → none" none "$(jq -cn --arg p "$R/docs/login-DD.md" '{file_path:$p, old_string:"status: draft", new_string:"status: approved"}')"
 
+# ---------- dev plugin 0.9.9: .platform-guardian.json "jira" (the Jira projects it may write to) ----------
+fresh; git -C "$R" switch -q -c feature/x
+GJ="$R/.platform-guardian.json"
+wga() { # wga NAME WANT JSON-tool_input [tool] [mode] → none | ask | deny
+  local payload; payload="$(jq -cn --arg t "${4:-Edit}" --arg d "$R" --arg m "${5:-default}" --argjson i "$3" '{hook_event_name:"PreToolUse",session_id:"s",tool_name:$t,cwd:$d,permission_mode:$m,tool_input:$i}')"
+  OUT="$(printf '%s' "$payload" | "$WG" 2>"$WORK/err")"
+  local got=none; [ -s "$WORK/err" ] && got=stderr
+  [ -n "$OUT" ] && got="$(printf '%s' "$OUT" | jq -r '.hookSpecificOutput.permissionDecision // "invalid"' 2>/dev/null || echo invalid)"
+  eq "$1" "$got" "$2"
+}
+C1='{"centralBranch": "develop"}'
+C2='{"centralBranch": "develop", "jira": {"projects": {"APP": {}}}}'
+wga "new file, centralBranch only → none" none "$(jq -cn --arg p "$GJ" --arg c "$C1" '{file_path:$p, content:$c}')" Write
+wga "new file with jira → ask" ask "$(jq -cn --arg p "$GJ" --arg c "$C2" '{file_path:$p, content:$c}')" Write
+printf '{\n  "centralBranch": "develop",\n  "jira": {\n    "projects": {\n      "APP": { "qa_owner": "a}}}b", "needs_info_transition": "31" }\n    }\n  },\n  "commitPaths": []\n}\n' >"$GJ"
+wga "edit centralBranch, jira untouched → none" none "$(jq -cn --arg p "$GJ" '{file_path:$p, old_string:"\"develop\"", new_string:"\"dev\""}')"
+wga "Write the whole file, jira kept, centralBranch changed (opener) → none" none "$(jq -cn --arg p "$GJ" --arg c "$(sed 's/develop/dev/' "$GJ")" '{file_path:$p, content:$c}')" Write
+wga "Write the whole file, jira reformatted only → none" none "$(jq -cn --arg p "$GJ" --arg c "$(jq -c . "$GJ")" '{file_path:$p, content:$c}')" Write
+wga "edit adds a project → ask" ask "$(jq -cn --arg p "$GJ" '{file_path:$p, old_string:"\"APP\": {", new_string:"\"OPS\": {}, \"APP\": {"}')"
+wga "edit changes the transition → ask" ask "$(jq -cn --arg p "$GJ" '{file_path:$p, old_string:"\"31\"", new_string:"\"41\""}')"
+wga "edit inside a value with } (qa_owner) → ask" ask "$(jq -cn --arg p "$GJ" '{file_path:$p, old_string:"a}}}b", new_string:"c}}}d"}')"
+wga "MultiEdit removes jira → ask" ask "$(jq -cn --arg p "$GJ" --arg o "$(sed -n '/"jira"/,/^  },/p' "$GJ")" '{file_path:$p, edits:[{old_string:"develop", new_string:"dev"},{old_string:$o, new_string:""}]}')" MultiEdit
+wga "Write without jira (removed) → ask" ask "$(jq -cn --arg p "$GJ" --arg c "$C1" '{file_path:$p, content:$c}')" Write
+wga "jira change in bypass mode → deny" deny "$(jq -cn --arg p "$GJ" '{file_path:$p, old_string:"\"31\"", new_string:"\"41\""}')" Edit bypassPermissions
+wga "jira change in dontAsk mode → deny" deny "$(jq -cn --arg p "$GJ" '{file_path:$p, old_string:"\"31\"", new_string:"\"41\""}')" Edit dontAsk
+wga "jira change in auto mode → ask" ask "$(jq -cn --arg p "$GJ" '{file_path:$p, old_string:"\"31\"", new_string:"\"41\""}')" Edit auto
+C3='{"jira": {"projects": ["APP"]}}'
+wga "other case file name (case-insensitive disk) → ask" ask "$(jq -cn --arg p "$R/.Platform-Guardian.json" --arg c "$C3" '{file_path:$p, content:$c}')" Write
+wga "a file merely named like it elsewhere → none" none "$(jq -cn --arg p "$R/docs/platform-guardian.json" --arg c "$C3" '{file_path:$p, content:$c}')" Write
+git -C "$R" switch -q main
+wga "on main, jira change → still the employee's click before the branch rule" ask "$(jq -cn --arg p "$GJ" '{file_path:$p, old_string:"\"31\"", new_string:"\"41\""}')"
+rm -f "$GJ"
+
 echo
 echo "protected-branch.sh + write-guard.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -48,6 +48,7 @@ Task ids: first column of TB tables matching `^([A-Za-z]+[0-9]+|C[1-9][0-9]*-T[1
 | no record, but the plan's `lifecycle_record` marker or HEAD says it existed | stopped — your step: restore it from git, then `/analyze-bug <key>` |
 | a record with no `"schema": 1` or no events | stopped — `/analyze-bug <key>` reports what's wrong |
 | no `bug-work-plan.md` | `/analyze-bug <key>` |
+| plan not `approved` (or `approved_cycle ≠ fix_cycle`), and `bug-report.json` `evidence.expected_basis` is `unknown` / `ambiguous` (0.9.9) | expected behaviour unknown — `clarification.json` with a recorded operation: "sent back to QA / the owner, waiting for their answer" · next: `/analyze-bug <key>` once they answer; none yet: `/analyze-bug <key>` drafts the note to QA (each Jira step is the employee's click) |
 | plan not `approved`, or `approved_cycle ≠ fix_cycle` | `/analyze-bug <key>` (resumes at the approval, which is the employee's) |
 | a cycle task not complete (`docs/tasks/bugs/<key>.task-state.json`) | `/implement-task bug:<key> <task>` — cycle 1 = `## Tasks`, cycle n = `### Cycle n` |
 | `verification-c<n>.md` missing or not `passed` | your step — `/verify-fix-cycle bug:<key>` · 0.9.7: `/verify-fix-cycle bug:<key>` runs its checks itself (the employee only for a manual step) |

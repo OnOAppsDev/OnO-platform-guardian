@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.9.6] — 2026-12-29
+
+**Verified against Dev Plugin 0.9.9** (PR #75, merged `ca28c3a`: Bug Intake, Pre-existing Bug Discovery, Dependency Integrity, Jira write confirmations, RC-F1). Requested by Yagil (email, 2026-12-29).
+
+- **Why a release at all:** CI and the daily drift job run `check-routes.sh --strict`, which fails while `routes.json` says 0.9.8 and the marketplace ships 0.9.9. `verifiedAgainst` → `ono-mobile-dev-plugin` 0.9.9 (check-routes `--strict`: 0 errors, 0 drift).
+- **Jira authorisation is the team's decision.** Dev 0.9.9 writes to Jira only for projects listed in `.platform-guardian.json` → `jira`, read from the working tree (not from a reviewed commit), and its refusal tells the reader to add the project there. Claude could add it on its own after a refusal, and the next Jira prompt would then say "authorised for this repository". Now, when a Write / Edit / MultiEdit adds, changes or removes the `jira` value, Guardian asks the employee first (refused in bypass / dontAsk, where no prompt shows); changing only `centralBranch` or reformatting asks nothing. A write through the shell isn't seen by this check (as for every write-guard rule); the dev plugin still asks for every Jira write with its full content. Documented in `docs/project-config.md`.
+- **A bug sent back to QA shows as waiting.** Dev 0.9.9 never implements a bug whose ticket states no (or an ambiguous) expected result: it goes back to QA with a comment. The session start now says "expected behaviour unknown — sent back to QA / the owner, waiting for their answer · next: /analyze-bug <key> once they answer" (or, before the note is sent, that `/analyze-bug` drafts it), instead of "work plan waiting for approval".
+- **Checked with the real 0.9.9 code** (`tests/dev-plugin-integration.sh`, 45/45 on 0.9.9; 39/39 still on 0.9.8):
+  - RC-F1 fixed in the dev plugin: with the ready decision current, a commit with a `Co-Authored-By` trailer (`-m … -m …`) or `\"` in its message gets no second prompt. A heredoc message, `-F` or any other option is still asked.
+  - A bug plan never approved and without an evidence snapshot: the dev plugin denies its approval, Guardian stands down on that deny.
+  - A Jira write through the REST API or `acli`: the dev plugin denies it; Guardian never allows it.
+  - Unchanged: the decision helpers (`DECISION_VERBS`), the "ONO DECISION —" ask, the "Delivery authorised in advance" answer, merge / release checked first. The new helpers (`discoveries.ts`, `bug-clarification.ts`, `expected-result.ts`, `plan-premises.ts`) are routine; their records sit under `docs/bugs/**` / `docs/reviews/**`, already in the commit allowlist. Jira writes go through the dev plugin's own MCP hook (`confirm-tracker-writes.json`), which Guardian doesn't hook.
+- Tests: write-guard 106 → 122, resume-state 82 → 88 (each also with CRLF documents), integration 39 → 45; the new checks mutation-tested.
+
 ## [0.9.5] — 2026-12-22
 
 **Verified against Dev Plugin 0.9.8** (PR #74, merged `fbd49eb`: security hardening from Guardian 0.9.4's review, merge / release approval in the dev plugin too). Requested by Yagil (email, 2026-12-22).
