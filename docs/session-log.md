@@ -2,6 +2,18 @@
 
 ---
 
+## Session 30 — 2026-12-22 — Dev Plugin 0.9.8 checked → Guardian 0.9.5 released
+
+- Merged PR #75 (session 29 log). Yagil released Dev 0.9.8 (`fbd49eb`: P0-1 helper case, P0-2 push destination from git config, merge / release ask in the dev plugin) and wrote "no Guardian release needed". His 33/35 reproduced: both differences were our fixture (no `origin`; `Bug-Transition.ts` now denied by his guard).
+- A release was needed: CI / the drift job run `check-routes --strict` (0.9.8 on main → every build red), and the independent review found that 0.9.8 asks merge-only (merge checked first, also a merge only mentioned in `--reason`) while Guardian stood down on any dev ask, so one prompt never named the decision.
+- 0.9.5 (PR #76, tag + release, master = 0.9.5): Guardian stands down only on a dev deny or an ask starting "ONO DECISION —"; any other dev ask on a decision command (incl. `feature-questions` / `bug-verification record`) is denied; decision + merge / release / alias in one command denied with any dev version. pre-tool-use 415 → 435, mutation-checked; integration 39/39 on 0.9.8 and 0.9.7; three reviews, all findings fixed.
+- macOS CI was cancelled at 15 min twice, and master the same way at the same time (runner, not code); the next run passed in 6 min. CI's test step now has a 12-min timeout so a stall keeps its log. Locally, `pgrep "sleep 20"` in pre-tool-use trips on other sessions' loops (not CI).
+- Email to Yagil (0.9.9: decision checks before merge, merge only at a command start, RC-F1 hits most deliveries because of the default Co-Authored-By trailer, readyState's 200-file slice) in `~/Downloads/2026-12-22-email-yagil-dev-098-guardian.md`; Tom sends it. Open: the Windows live run (step 7) with Guardian 0.9.5 + Dev 0.9.8.
+- **Process improvement:** when Guardian trusts another plugin's answer, key on what the answer is about (its decision summary), not on its kind; ask "what exactly is Guardian trusting here?" before the first fix (memory `delegate-on-answer-not-presence`).
+- **Next session:** Windows live run results; Yagil's reply / Dev 0.9.9 (RC-F1 and the merge-check order) → integration test against it.
+
+---
+
 ## Session 29 — 2026-12-21 — Dev Plugin 0.9.7 checked → Guardian 0.9.4 released
 
 - Yagil's six points on Dev 0.9.7 (autonomous flows): 0.9.3 double-asked every decision, re-asked the commit / push the ready decision had already authorised, stopped the run (router "Continue?", `/verify-fix-cycle` human-only), and nothing guarded `gh pr merge` / releases. Assessment per point: `docs/dev-097-integration.md`.
