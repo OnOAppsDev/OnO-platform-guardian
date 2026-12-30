@@ -2,6 +2,18 @@
 
 ---
 
+## Session 32 — 2026-12-30 — Dev Plugin 0.9.10 checked → Guardian 0.9.7 released
+
+- Yagil released Dev 0.9.10 (`d0737cf`: Execution Blocks, Jira read from origin's reviewed commit, heredoc delivery commits, merge-detection fixes) and asked for the compatibility update + Windows test. His 44/45 reproduced: the one difference was our heredoc expectation. His notes for Guardian (block decision, routine helpers, `verification-B<n>.md` stays out) checked against our rules and the dev code: correct.
+- Found here, not in his notes: `resume-state.sh` read the breakdown's `B<n>` rows as tasks (wrong counts, a finished feature stuck on `/implement-task <f> B1`). 0.9.7 (PR #81, tag + release, master = 0.9.7): block rows skipped (planHeadings-style headings, comments stripped); a block not `status: passed` → `/verify-block`; a task in a block → `/implement-task <f> B<n>`; routes.json knows the block commands + outcomes; the `jira` ask kept (docs say 0.9.10 reads origin's commit).
+- Verified: integration 55/55 on 0.9.10, 48/48 on 0.9.9 (0.9.10 checks chosen by version); resume-state 88 → 111, every mutant caught; check-routes `--strict` 0/0; CI 4/4. The independent review found 9 issues, the top one: a verification file counted as "verified" by presence, but `/verify-block` writes it as `incomplete` first. All fixed or written down as limits.
+- Side task for Tom's presentation (31 Dec): 18-slide plan deck `~/Downloads/2026-12-31-guardian-departments-intake-plan.pdf` (Marketing + Engineering requests through an assumed Requirements Hub, Figma versions, a Q&A thread per requirement, QA + release notes to testers via `yesqa`, Bitbucket OnOApps/yesqa, private). Plan only, no Guardian change. Tom's rule: no "—" in deliverables, commas instead (memory `no-em-dash-use-commas`).
+- Emails final in `~/Downloads/2026-12-30-email-yagil-dev-0910-guardian.md` and `…-email-ekaterina-windows-0910.md` (7 steps, replaces the 0.9.9 test); Tom sends them.
+- **Process improvement:** when Guardian reads another plugin's record to decide "done", read the status the plugin writes in it, never the file's presence; check where in the flow the plugin first writes that file (here: before the checklist is walked).
+- **Next session:** Ekaterina's Windows results (0.9.7 + 0.9.10); Yagil's 0.9.11 (analysis quality, Ekaterina's feedback); if the intake plan is approved in the meeting, scope Phase 0/1 (read-only Hub intake).
+
+---
+
 ## Session 31 — 2026-12-29 — Dev Plugin 0.9.9 checked → Guardian 0.9.6 released
 
 - Merged PR #78 (session 30 log). Its macOS job had twice "failed" at 15 min with no steps and no log: no runner was assigned (queue), not code. The third run passed in 4.5 min.
