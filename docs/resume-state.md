@@ -32,13 +32,14 @@ Several files of one kind for a feature (`-v1` copies): the shortest path wins. 
 | handoff `ready-for-qa` | — done on the dev side |
 | handoff `draft` | your step — set `ready-for-qa` · dev plugin 0.9.6+: `/create-dev-qa-notes <f>` (the ready decision is its prompt) |
 | TB or Dev Plan not `approved` | your step — approve both, then `/implement-task <f> T1` · 0.9.6+: `/dev-feature-start <f>` asks in a prompt (never a status edit) · 0.9.7: "planning written" — the one planning approval |
-| TB approved, a task not `complete` in `docs/tasks/<f>-task-state.json` | `/implement-task <f> <first not complete>` |
+| dev plugin 0.9.10+: every task of an Execution Block `complete` (the breakdown's `## Execution Blocks` section), and `docs/reviews/<f>/verification-B<n>.md` missing or its frontmatter `status:` not `passed` | block B<n> implemented, not verified yet / verification started, not finished (`incomplete`) / verification failed · `/verify-block feature:<f>/B<n>` — the first such block in table order, before any later task (the Feature Flow stops there). A stale `passed` record and a replan's orphaned deferral are the plugin's checks |
+| TB approved, a task not `complete` in `docs/tasks/<f>-task-state.json` | `/implement-task <f> <first not complete>` · 0.9.10+: a task inside a block → `/implement-task <f> B<n>` (the rest of the block in one run) |
 | all tasks complete, no `docs/reviews/<f>/review.md` | `/review-code --feature <f>` (dev plugin 0.8.0+; older: `/review-code` if not done, then `/create-dev-qa-notes <f>`) |
 | review record exists | `/pre-pr feature:<f>` (skips itself if already done), then `/create-dev-qa-notes <f>` |
 | DD `draft` / `approved` | your step — approve / `/dev-feature-start <f>` · 0.9.6+: `/dev-feature-start <f>` asks first · 0.9.7: no approval yet — the breakdown comes next |
 | FA `proposed` / `approved` | your step — approve / `/dev-design-start <f>` · 0.9.6+: `/dev-design-start <f>` asks first · 0.9.7: no approval yet — the design comes next |
 
-Task ids: first column of TB tables matching `^([A-Za-z]+[0-9]+|C[1-9][0-9]*-T[1-9][0-9]*)$`. Task state: pretty-printed JSON, task ids at 4-space indent inside `"tasks"`, `"state"` at 6 spaces (`in-progress | complete | blocked | failed`). Staleness (`rowFingerprint`) is not checked.
+Task ids: first column of TB tables (outside the `## Execution Blocks` section — its `B<n>` rows are never tasks, as in the plugin's `withoutBlocksSection`) matching `^([A-Za-z]+[0-9]+|C[1-9][0-9]*-T[1-9][0-9]*)$`. Task state: pretty-printed JSON, task ids at 4-space indent inside `"tasks"`, `"state"` at 6 spaces (`in-progress | complete | blocked | failed`). Staleness (`rowFingerprint`) is not checked.
 
 ## ono-mobile-dev-plugin — bugs (`docs/bugs/<key>/`)
 

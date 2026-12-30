@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.9.7] — 2026-12-30
+
+**Verified against Dev Plugin 0.9.10** (PR #76, merged `d0737cf`: Execution Blocks, risk-based block verification, trusted Jira authorisation, heredoc delivery commits, merge-detection fixes). Requested by Yagil (email, 2026-12-30).
+
+- **Why a release at all:** CI and the daily drift job run `check-routes.sh --strict`, which fails while `routes.json` says 0.9.9 and the marketplace ships 0.9.10. `verifiedAgainst` → `ono-mobile-dev-plugin` 0.9.10 (check-routes `--strict`: 0 errors, 0 drift).
+- **Session start knows Execution Blocks.** A 0.9.10 Task Breakdown may end with a `## Execution Blocks` table (`| B1 | T1–T3 | … |`). Guardian read its `B1` rows as tasks, so the progress count was wrong ("3/5 tasks") and a finished feature never moved on to review: it kept saying `/implement-task <f> B1`. Now, as the plugin does:
+  - the section is skipped when tasks are read (its heading read like the plugin's `planHeadings`: `## Execution Blocks ##`, extra spaces or a tab; not inside an HTML comment; rows inside a comment aren't read);
+  - with Dev 0.9.10+, a block whose tasks are all complete and whose `docs/reviews/<f>/verification-B<n>.md` doesn't say `status: passed` in its frontmatter is shown first: "block B1 implemented, not verified yet" (no record), "verification started, not finished" (`incomplete`: `/verify-block` writes the checklist before it is walked) or "verification failed", each with next `/verify-block feature:<f>/B1`. Before `/review-code` (refused by 0.9.10 until every block is verified) and before the next task (the Feature Flow stops at the block's verification);
+  - a task inside a block → `/implement-task <f> B<n>` (the rest of the block in one run, the plugin's own next command), a task in no block → `/implement-task <f> T<n>` as before;
+  - ranges with an en / em dash, spaces, backticks or zero padding expand as the plugin's `readTaskList` does.
+  - Known limits (the plugin's own checks, shown when its command runs): whether a passed record is still fresh, and a replan's orphaned deferral (which the plugin puts before block verification).
+- **Router map:** `routes.json` knows `/implement-task <feature> B<n>` and `/verify-block feature:<feature>/B<n>`, and the 0.9.10 outcomes (block verification required → its `/verify-block` next command; deferred criteria unverified → its next command; `EXECUTION_BLOCKS_INVALID`, `deferral-not-allowed`, `invalid-block-completion`, an unverified dependency → stop and report).
+- **The `jira` ask stays.** Dev 0.9.10 reads `.platform-guardian.json` → `jira` only from the reviewed commit the origin remote serves (hash-checked), so a local edit no longer authorises anything by itself. Guardian still asks when Claude changes that key (any dev version): the change would authorise writes once merged, and the employee should see it before it goes into a PR. Comment and `docs/project-config.md` updated.
+- **Checked with the real 0.9.10 code** (`tests/dev-plugin-integration.sh`, 55/55 on 0.9.10 and 48/48 on 0.9.9, the 0.9.10 checks chosen by version so a regression fails instead of switching branches; Yagil's 44/45 reproduced first — the one difference was our outdated heredoc expectation):
+  - With the ready decision current, a delivery commit with a quoted heredoc message (`-m "$(cat <<'EOF' … EOF)"`, the form Claude Code writes) gets no second prompt. A `$` in the message or an unquoted delimiter is still asked; a heredoc commit followed by a push to `main` is denied.
+  - `bug-verification record "feature:<f>/B<n>"` (the block decision): the dev plugin asks once, Guardian is silent. `bug-verification automated` and `execution-blocks.ts order --breakdown … --block B<n>` (its real call form): no prompt from either.
+  - Checked against our own rules, not only the dev doc: `verification-B<n>.md` is read by PR readiness from the working tree and is not a required document, so Guardian keeping it out of commits is right. Merge / release and decision + merge in one command: unchanged on both sides.
+- Tests: resume-state 88 → 111 (also with CRLF documents, C and UTF-8 locales), integration 45 → 55; the new resume-state code mutation-checked (every mutant caught). One independent review: 9 findings (the `status: passed` check, the block run, heading spellings, comments, version-chosen integration checks, routes.json); all fixed or written down as limits above.
+
 ## [0.9.6] — 2026-12-29
 
 **Verified against Dev Plugin 0.9.9** (PR #75, merged `ca28c3a`: Bug Intake, Pre-existing Bug Discovery, Dependency Integrity, Jira write confirmations, RC-F1). Requested by Yagil (email, 2026-12-29).

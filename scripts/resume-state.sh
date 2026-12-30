@@ -31,6 +31,8 @@ esac
 # cycle's verification runs by itself (the developer is asked only for a manual check)
 case "$dev_ver" in 0.[0-8].*|0.9.[0-5]|0.9.[0-5][!0-9]*) dev096= ;; *) dev096=1 ;; esac
 case "$dev_ver" in 0.[0-8].*|0.9.[0-6]|0.9.[0-6][!0-9]*) dev097= ;; *) dev097=1 ;; esac
+# 0.9.10+: a feature's tasks may be grouped into Execution Blocks, each verified once (/verify-block)
+case "$dev_ver" in 0.[0-8].*|0.9.[0-9]|0.9.[0-9][!0-9]*) dev0910= ;; *) dev0910=1 ;; esac
 start="$(cd "$start" 2>/dev/null && pwd)" || exit 0   # absolute — the upward walks rely on it
 root="$(git -C "$start" rev-parse --show-toplevel 2>/dev/null)" || root=""
 [ -n "$root" ] || root="$(cd "$start" && pwd)"
@@ -92,12 +94,29 @@ lifecycle() {
   ' "$rec" 2>/dev/null || echo unreadable
 }
 
+# awk helpers shared by task_ids / block_tasks: a Markdown heading read as the dev plugin's planHeadings
+# reads it (^(#{1,6})\s+(.+?)\s*#*\s*$ — so "## Execution Blocks ##", "##  Execution Blocks" and a tab
+# count), and HTML comments tracked across lines (a heading inside one is not a heading).
+MD_AWK='
+  function hlevel(s,   n) { if (!match(s, /^#+[ \t]+[^ \t#]/)) return 0; n = match(s, /[^#]/) - 1; return n <= 6 ? n : 0 }
+  function htext(s) { sub(/^#+[ \t]+/, "", s); sub(/[ \t]*#*[ \t]*$/, "", s); return s }
+  function comments(s,   i) {   # updates incomment for the rest of the line
+    while (1) {
+      if (incomment) { i = index(s, "-->"); if (!i) return; incomment = 0; s = substr(s, i + 3) }
+      else { i = index(s, "<!--"); if (!i) return; incomment = 1; s = substr(s, i + 4) }
+    }
+  }'
+
 # task_ids <markdown> [cycle]: task ids from the first column of task tables. With a cycle
-# (bug work plans): cycle 1 → the "## Tasks" section, cycle n → "### Cycle n".
+# (bug work plans): cycle 1 → the "## Tasks" section, cycle n → "### Cycle n". A breakdown's
+# "## Execution Blocks" section (dev 0.9.10) is skipped, as the plugin skips it: B1 rows are never tasks.
 task_ids() {
-  awk -v cyc="${2:-}" '
+  awk -v cyc="${2:-}" "$MD_AWK"'
     function cell1(line,   a) { split(line, a, "|"); gsub(/^[ \t]+|[ \t]+$/, "", a[2]); return a[2] }
-    { sub(/\r$/, "") }
+    { sub(/\r$/, ""); cm = incomment; comments($0) }
+    /^```/ { fence = !fence }
+    !fence && !cm && (lv = hlevel($0)) && lv <= 2 { blk = (lv == 2 && htext($0) == "Execution Blocks") }
+    blk || cm || /^[ \t]*<!--/ { next }   # rows in a comment are not read (the plugin strips comments first)
     cyc != "" {
       if (cyc == 1) { if (/^## /) { on = ($0 ~ /^## Tasks[ \t]*$/) } }
       else if (/^##+ /) { on = ($0 ~ ("^### Cycle " cyc "[ \t]*$")) }
@@ -117,6 +136,67 @@ task_states() {
     intasks && /^    "[^"]+": \{/ { id = $0; sub(/^    "/, "", id); sub(/".*/, "", id); next }
     intasks && id != "" && /^      "state": "/ { s = $0; sub(/^      "state": "/, "", s); sub(/".*/, "", s); print id, s }
   ' "$1" 2>/dev/null
+}
+
+# block_tasks <markdown>: "B<n> <task id>…" per row of the breakdown's "## Execution Blocks" section
+# (dev 0.9.10, docs/planning-doc-contract.md § Execution Blocks): ids or same-prefix ranges (T3–T6),
+# separated by commas, semicolons or spaces. A row that starts inside an HTML comment is not read; a
+# code fence hides headings only (as in the plugin).
+block_tasks() {
+  awk -v en="$(printf '\342\200\223')" -v em="$(printf '\342\200\224')" "$MD_AWK"'
+    function trim(x) { gsub(/^[ \t]+|[ \t]+$/, "", x); return x }
+    { sub(/\r$/, ""); cm = incomment; comments($0) }
+    /^```/ { fence = !fence; next }
+    !fence && !cm && (lv = hlevel($0)) { if (lv <= 2) { on = (lv == 2 && htext($0) == "Execution Blocks"); col = 0 } next }
+    cm || !on || !/^\|/ { next }
+    {
+      n = split($0, a, "|")
+      if (!col) { for (i = 2; i < n; i++) if (tolower(trim(a[i])) == "tasks") col = i; next }
+      b = trim(a[2]); if (b !~ /^B[0-9]+$/) next
+      c = a[col]; gsub(/`/, "", c); while ((i = index(c, en)) || (i = index(c, em))) c = substr(c, 1, i - 1) "-" substr(c, i + length(en))
+      gsub(/[ \t]*-[ \t]*/, "-", c)
+      gsub(/[,;]/, " ", c); out = b; m = split(c, p, /[ \t]+/)
+      for (j = 1; j <= m; j++) {
+        if (p[j] ~ /^[A-Za-z]+[0-9]+$/) { out = out " " p[j]; continue }
+        if (p[j] !~ /^[A-Za-z]+[0-9]+-[A-Za-z]+[0-9]+$/) continue
+        split(p[j], r, "-"); pa = r[1]; sub(/[0-9]+$/, "", pa); pb = r[2]; sub(/[0-9]+$/, "", pb)
+        lo = substr(r[1], length(pa) + 1); hi = substr(r[2], length(pb) + 1)
+        if (pa != pb || lo + 0 > hi + 0 || hi - lo >= 500) continue
+        w = (substr(lo, 1, 1) == "0" && length(lo) == length(hi)) ? length(lo) : 0
+        for (k = lo + 0; k <= hi + 0; k++) out = out " " pa sprintf("%0" w "d", k)
+      }
+      print out
+    }
+  ' "$1" 2>/dev/null
+}
+
+# block_status <verification-B<n>.md>: the frontmatter status the plugin renders (incomplete | failed |
+# passed), empty when the file or the line is missing
+block_status() {
+  awk '{ sub(/\r$/, "") } NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit }
+       /^status:[ \t]/ { s = $0; sub(/^status:[ \t]+/, "", s); sub(/[ \t]+$/, "", s); print s; exit }' "$1" 2>/dev/null
+}
+
+# block_to_verify <block lines> (with STATES_BV / FEAT_BV set): "B<n> <status>" for the first block whose
+# tasks are all complete and whose verification record (docs/reviews/<f>/verification-B<n>.md) isn't
+# `status: passed` — empty for none. Whether a passed record is still fresh is the plugin's check
+# (/verify-block, PR readiness); so is a replan's orphaned deferral (it comes first in the plugin).
+block_to_verify() {
+  local line b id st all
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    set -- $line; b=$1; shift; [ $# -gt 0 ] || continue
+    all=1
+    for id in "$@"; do
+      st="$(printf '%s\n' "$STATES_BV" | awk -v i="$id" '$1 == i { print $2; exit }')"
+      [ "$st" = complete ] || { all=; break; }
+    done
+    [ -n "$all" ] || continue
+    st="$(block_status "docs/reviews/$FEAT_BV/verification-$b.md")"
+    [ "$st" = passed ] || { echo "$b ${st:-none}"; return; }
+  done <<EOF
+$1
+EOF
 }
 
 # progress <ids> <states>: "<done> <total> <first-not-complete>" (first is empty when all done).
@@ -205,9 +285,24 @@ dev_features() {
       ids="$(task_ids "${tb#*	}")"
       states="$(task_states "docs/tasks/$feat-task-state.json")"
       set -- $(progress "$ids" "$states"); done=$1 total=$2 first=${3:-}
-      if [ -n "$first" ]; then
+      bv=""
+      if [ -n "$dev0910" ]; then   # the Feature Flow stops at a block's verification as soon as it is implemented
+        STATES_BV="$states" FEAT_BV="$feat"; bv="$(block_to_verify "$(block_tasks "${tb#*	}")")"
+      fi
+      if [ -n "$bv" ]; then
+        bvs="${bv#* }"; bv="${bv%% *}"
+        case "$bvs" in
+          incomplete) bvw="block $bv verification started, not finished" ;;
+          failed) bvw="block $bv verification failed — /verify-block shows what to fix" ;;
+          *) bvw="block $bv implemented, not verified yet" ;;
+        esac
+        emit ono-mobile-dev-plugin "feature $feat" "$bvw ($done/$total tasks complete)" \
+          "/verify-block feature:$feat/$bv" "${tb#*	}"
+      elif [ -n "$first" ]; then
+        nxt="$first"   # 0.9.10: a task in a block runs with the rest of its block, in one run
+        [ -n "$dev0910" ] && nb="$(block_tasks "${tb#*	}" | awk -v t="$first" '{ for (i = 2; i <= NF; i++) if ($i == t) { print $1; exit } }')" && [ -n "$nb" ] && nxt="$nb"
         emit ono-mobile-dev-plugin "feature $feat" "implementing ($done/$total tasks complete)" \
-          "/implement-task $feat $first" "${tb#*	}"
+          "/implement-task $feat $nxt" "${tb#*	}"
       else
         if [ -z "$dev08" ]; then
           emit ono-mobile-dev-plugin "feature $feat" "all $total tasks complete, not handed to QA yet" \
