@@ -13,6 +13,9 @@ printf '{"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"installPat
 printf '{"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"installPath":"/x","version":"0.9.6"}]}}' >"$WORK/dev096.json"
 printf '{"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"installPath":"/x","version":"0.9.7"}]}}' >"$WORK/dev097.json"
 printf '{"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"installPath":"/x","version":"0.10.0"}]}}' >"$WORK/dev010.json"
+# 0.9.10: Execution Blocks, each verified once (/verify-block)
+printf '{"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"installPath":"/x","version":"0.9.10"}]}}' >"$WORK/dev0910.json"
+printf '{"plugins":{"ono-mobile-dev-plugin@ono-plugin-marketplace":[{"installPath":"/x","version":"0.9.9"}]}}' >"$WORK/dev099.json"
 export PG_PLUGINS_FILE="$WORK/dev08.json"
 PASS=0 FAIL=0
 ok() { PASS=$((PASS + 1)); }
@@ -76,7 +79,7 @@ status: $3
 \`\`\`
 EOF
 }
-tb() { # tb <repo> <feature> <status> [qa_handoff_link]
+tb() { # tb <repo> <feature> <status> [qa_handoff_link] [more body]
   w "$1/docs/$2-task-breakdown.md" <<EOF
 # Task Breakdown
 
@@ -97,6 +100,7 @@ status: $3
 | T1 | one | rn | a.ts | — | S | x |
 | T2 | two | rn | b.ts | T1 | M | y |
 | T3 | three | rn | c.ts | T2 | S | z |
+${5:-}
 EOF
 }
 state() { # state <repo> <feature> <T1-state> <T2-state> <T3-state>
@@ -167,6 +171,133 @@ w "$R/docs/reviews/login/review.md" <<'EOF'
 EOF
 expect "reviewed → /pre-pr, then QA notes" "$R" "reviewed, not handed to QA yet · next: /pre-pr feature:login (skips itself if already done), then /create-dev-qa-notes login"
 rm -rf "$R/docs/reviews"
+# 0.9.10 Execution Blocks (docs/planning-doc-contract.md § Execution Blocks, templates/task-breakdown-template.md):
+# block rows are never tasks; a block whose tasks are all complete is verified (/verify-block) before anything else
+BLK='
+<!--
+Execution Blocks (0.9.10, optional)
+## Execution Blocks
+| block | tasks | rationale | verification scenario | risk |
+| B9 | T3 | in a comment | not read | normal |
+-->
+
+## Execution Blocks
+
+| block | tasks | rationale | verification scenario | risk |
+|---|---|---|---|---|
+| B1 | `T1`–`T2` | one flow | log in end to end | normal |
+| B2 | T3 | alone | the badge shows | trivial |'
+tb "$R" login approved "" "$BLK"
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: all complete, block B1 not verified → /verify-block" "$R" "block B1 implemented, not verified yet (3/3 tasks complete) · next: /verify-block feature:login/B1"
+PG_PLUGINS_FILE="$WORK/dev099.json" expect "0.9.9: block rows are not tasks (3 tasks, not 5)" "$R" "all 3 tasks complete, not reviewed yet · next: /review-code --feature login"
+PG_PLUGINS_FILE="$WORK/dev099.json" expect_none "0.9.9: no /verify-block (the command doesn't exist there)" "$R" "verify-block"
+state "$R" login complete complete in-progress
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: B1 implemented, T3 still open → the block's verification first" "$R" "block B1 implemented, not verified yet (2/3 tasks complete) · next: /verify-block feature:login/B1"
+vb() { # vb <block> <status> — the frontmatter block-verification.ts render() writes
+  w "$R/docs/reviews/login/verification-$1.md" <<EOF
+---
+verification_schema: 1
+work_type: feature-block
+feature: login
+block: $1
+risk: normal
+status: $2
+generated_by: bug-verification
+---
+
+# Execution Block $1 Verification, login
+status: passed
+EOF
+}
+vb B1 incomplete
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: B1 checklist generated, not walked → still the block's verification" "$R" "block B1 verification started, not finished (2/3 tasks complete) · next: /verify-block feature:login/B1"
+vb B1 failed
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: B1 verification failed → /verify-block shows what to fix" "$R" "block B1 verification failed"
+w "$R/docs/reviews/login/verification-B1.md" <<'EOF'
+# no frontmatter
+status: passed
+EOF
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: status outside the frontmatter doesn't count" "$R" "next: /verify-block feature:login/B1"
+vb B1 passed
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: B1 verified → the next block (T3 is in B2)" "$R" "implementing (2/3 tasks complete) · next: /implement-task login B2"
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect_none "0.9.10: a block in a comment is not read" "$R" "B9"
+state "$R" login complete complete complete
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: B2 next once its task is complete" "$R" "block B2 implemented, not verified yet (3/3 tasks complete) · next: /verify-block feature:login/B2"
+vb B2 passed
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: every block verified → review" "$R" "all 3 tasks complete, not reviewed yet · next: /review-code --feature login"
+state "$R" login complete "" ""
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: a block partly done → the rest of the block in one run" "$R" "implementing (1/3 tasks complete) · next: /implement-task login B1"
+PG_PLUGINS_FILE="$WORK/dev099.json" expect "0.9.9: no block runs → the task" "$R" "implementing (1/3 tasks complete) · next: /implement-task login T2"
+tb "$R" login approved "" '
+## Execution Blocks
+
+| block | tasks | rationale | verification scenario | risk |
+|---|---|---|---|---|
+| B1 | T1 - T3 | all | end to end | normal |'
+rm -rf "$R/docs/reviews"; state "$R" login complete complete complete
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: a range written with spaces (T1 - T3)" "$R" "block B1 implemented, not verified yet (3/3 tasks complete)"
+state "$R" login complete "" complete
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: T1 - T3 includes T2 (still open → not implemented)" "$R" "implementing (2/3 tasks complete) · next: /implement-task login B1"
+state "$R" login complete complete complete
+PG_PLUGINS_FILE="$WORK/dev010.json" expect "0.10.0 counts as newer than 0.9.10" "$R" "next: /verify-block feature:login/B1"
+for h in '## Execution Blocks ##' '##  Execution Blocks' "$(printf '##\tExecution Blocks')"; do
+  tb "$R" login approved "" "
+$h
+
+| block | tasks | rationale | verification scenario | risk |
+|---|---|---|---|---|
+| B1 | T1–T3 | all | end to end | normal |"
+  PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: heading spelled \"$h\" (planHeadings accepts it)" "$R" "block B1 implemented, not verified yet (3/3 tasks complete)"
+done
+w "$R/docs/login-task-breakdown.md" <<'EOF'
+# Task Breakdown
+
+```yaml
+doc_schema_version: 1
+feature: login
+feature_analysis_link: docs/login-feature-analysis.md
+dd_link: docs/login-DD.md
+dev_plan_link: docs/login-dev-plan.md
+qa_handoff_link:
+status: approved
+```
+
+<!-- an example, commented out:
+## Execution Blocks
+| block | tasks | rationale | verification scenario | risk |
+-->
+
+## Tasks
+
+| id | description | platform | files touched | depends-on | size | acceptance criteria |
+|----|-------------|----------|---------------|------------|------|---------------------|
+| T1 | one | rn | a.ts | — | S | x |
+| T2 | two | rn | b.ts | T1 | M | y |
+| T3 | three | rn | c.ts | T2 | S | z |
+
+## Execution Blocks
+
+| block | tasks | rationale | verification scenario | risk |
+|---|---|---|---|---|
+| B1 | T1 | one | x | normal | <!-- old:
+| B2 | T2 | two | y | normal |
+-->
+EOF
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: a commented-out section above the tasks hides no task" "$R" "block B1 implemented, not verified yet (3/3 tasks complete)"
+w "$R/docs/reviews/login/verification-B1.md" <<'EOF'
+---
+feature: login
+block: B1
+---
+
+status: passed
+EOF
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: status: passed below the frontmatter doesn't count" "$R" "next: /verify-block feature:login/B1"
+awk '{ print } /^## Tasks/ { print ""; print "<!-- moved below:"; print "## Execution Blocks"; print "-->" }' "$R/docs/login-task-breakdown.md" >"$WORK/tb.tmp" && mv "$WORK/tb.tmp" "$R/docs/login-task-breakdown.md"
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: a commented heading just above the task table hides no task" "$R" "(3/3 tasks complete)"
+vb B1 passed
+PG_PLUGINS_FILE="$WORK/dev0910.json" expect "0.9.10: a block row inside a comment opened mid-row is not read" "$R" "all 3 tasks complete, not reviewed yet"
+tb "$R" login approved; rm -rf "$R/docs/reviews"
 w "$R/docs/qa/login-qa-handoff.md" <<'EOF'
 ---
 feature: login

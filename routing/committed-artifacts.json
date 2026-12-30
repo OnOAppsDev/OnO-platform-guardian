@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "verifiedAt": "2026-12-29",
+  "verifiedAt": "2026-12-30",
   "note": "Where the Ono plugins write files into a work repo. Ono rule (2026-11-10): only code goes into a commit by default — the files on the 'commit' lists below stay OUT unless the employee asks for one or the project lists it in .platform-guardian.json commitPaths. Exceptions, committed with the code: the inspector's outputs, and (dev plugin 0.8.0, 2026-11-23) the planning and review documents on 'requiredInPr' — the dev plugin's PR-readiness check blocks a PR without them. The session closer never .gitignores these. Patterns are git-style globs relative to the repo root. 'neverCommit' lists plugin scratch files that land in the repo but must not be committed. Generated ledger/readiness files must never be edited, formatted or line-ending-normalized.",
   "plugins": {
     "ono-mobile-dev-plugin": {

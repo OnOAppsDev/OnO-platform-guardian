@@ -40,6 +40,8 @@ dhook() {
     | jq -r '.hookSpecificOutput.permissionDecision // ""' 2>/dev/null
 }
 DEV097=""; [ -f "$DP/hooks/confirm-decision-calls.sh" ] && DEV097=1
+# 0.9.10+ (by version, so a regression in the plugin's answer fails instead of switching branches)
+case "$VER" in 0.[0-8].*|0.9.[0-9]|0.9.[0-9][!0-9]*) DEV0910= ;; *) DEV0910=1 ;; esac
 # the dev plugin this session loaded (session-start.sh records it per session; payloads use session "s")
 devrec() { mkdir -p "$PG_LOG_DIR/.state"; printf '%s\n' "$1" >"$PG_LOG_DIR/.state/dev-root-s"; }
 devrec "$DP"
@@ -210,7 +212,8 @@ if [ -n "$DEV097" ]; then
   git -C "$F" config --unset remote.origin.push
   # RC-F1: 0.9.7 / 0.9.8 authorise exactly `git commit -m "<msg>"` — a Co-Authored-By trailer (second -m)
   # falls outside it → asked once, never silent. 0.9.9 authorises one or more -m (and \" inside a message):
-  # the plugin's guard allows it, so Guardian adds no prompt. A heredoc message stays outside in both.
+  # the plugin's guard allows it, so Guardian adds no prompt. 0.9.10 also authorises a quoted heredoc
+  # message whose literal content is certain (heredocCommit); any other heredoc stays outside.
   c="git commit -m 'feat(cart): add' -m 'Co-Authored-By: C <n@a.com>'"
   if [ "$(dhook "$c" auto "$S7")" = allow ]; then
     is "0.9.9 ready → commit with a trailer (-m -m) needs no second prompt (RC-F1 fixed)" "$(hj "$c")" '"systemMessage":"[platform-guardian] Commit without a second prompt'
@@ -226,7 +229,42 @@ feat(cart): add
 Co-Authored-By: C <n@a.com>
 MSG
 )\""
-  is "0.9.7 ready → commit with a heredoc message is asked once (RC-F1)" "$(hj "$c")" '"permissionDecision":"ask"'
+  if [ -n "$DEV0910" ]; then
+    is "0.9.10 ready → the plugin's guard allows the quoted heredoc commit" "$(dhook "$c" auto "$S7")" "allow"
+    is "0.9.10 ready → commit with a quoted heredoc message needs no second prompt" "$(hj "$c")" '"systemMessage":"[platform-guardian] Commit without a second prompt'
+  else
+    is "0.9.7 ready → commit with a heredoc message is asked once (RC-F1)" "$(hj "$c")" '"permissionDecision":"ask"'
+  fi
+  c="git commit -m \"\$(cat <<'MSG'
+feat(cart): add \$HOME
+
+Co-Authored-By: C <n@a.com>
+MSG
+)\""
+  is "ready → a heredoc message with \$ in it is not the delivery form, asked" "$(hj "$c")" '"permissionDecision":"ask"'
+  c="git commit -m \"\$(cat <<'MSG'
+feat(cart): add
+MSG
+)\" && git push origin feature/cart:main"
+  is "ready → heredoc commit followed by a push to main → denied" "$(hj "$c")" '"permissionDecision":"deny"'
+  c="git commit -m \"\$(cat <<MSG
+feat(cart): add
+MSG
+)\""
+  is "ready → unquoted heredoc delimiter (body expanded) → asked" "$(hj "$c")" '"permissionDecision":"ask"'
+  # 0.9.10 Execution Blocks: the block's verification is the existing decision call (dev asks, Guardian
+  # silent); its automated run and the block order are routine on both sides (guardian-integration § 13)
+  c="node --no-warnings \"$S7/scripts/bug-verification.ts\" record \"feature:cart/B1\" --root \"$F\" --results \"$WORK/r.json\" --by \"dana d@x\""
+  if [ -n "$DEV0910" ]; then
+    is "0.9.10 block verification record: the dev plugin asks" "$(dhook "$c" auto "$S7")" "ask"
+    is "0.9.10 block verification record: Guardian silent (the dev plugin asks once)" "[$(hj "$c")]" "[]"
+    c="node --no-warnings \"$S7/scripts/bug-verification.ts\" automated \"feature:cart/B1\" --root \"$F\""
+    is "0.9.10 block automated verification: no prompt from Guardian" "[$(hj "$c")]" "[]"
+    case "$(dhook "$c" auto "$S7")" in ask|deny) bad "0.9.10 block automated verification: no prompt from the dev plugin" ;; *) ok "0.9.10 block automated verification: no prompt from the dev plugin" ;; esac
+    c="node --no-warnings \"$S7/scripts/execution-blocks.ts\" order --breakdown docs/cart-task-breakdown.md --block B1"
+    is "0.9.10 execution-blocks order: no prompt from Guardian" "[$(hj "$c")]" "[]"
+    case "$(dhook "$c" auto "$S7")" in ask|deny) bad "0.9.10 execution-blocks order: no prompt from the dev plugin" ;; *) ok "0.9.10 execution-blocks order: no prompt from the dev plugin" ;; esac
+  fi
   ready done false
   is "0.9.7 ready decision but not ready_for_pr → the push is asked" "$(hj 'git push -u origin feature/cart')" '"permissionDecision":"ask"'
   ready done true

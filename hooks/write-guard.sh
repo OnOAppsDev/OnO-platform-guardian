@@ -209,9 +209,11 @@ Don't write, fix or delete it. If a check failed or a record looks wrong, report
     [ "$verdict" = changed ] && deny "$helper_only
 This edit adds, changes or removes the Bug Work Plan's \`status\`, \`approved_*\` or \`lifecycle_record\` field, or its \`**Replan decided by:**\` / \`**History integrity:**\` line. Leave those lines exactly as they are and edit only the plan's content. Approval is the employee's answer to the plugin's own question, recorded by \`work-approval.ts approve … --fingerprint\`; lifecycle changes by \`bug-transition.ts apply\`." ;;
 esac
-# dev plugin 0.9.9: the Jira projects it may write to come from .platform-guardian.json "jira", read from
-# the working tree — a team's decision, committed through PR review. Claude adding or changing it on its
-# own (e.g. after the tracker guard refused a project) would authorise the next write → the employee's click.
+# dev plugin 0.9.9+: the Jira projects it may write to come from .platform-guardian.json "jira" — a team's
+# decision, committed through PR review. 0.9.9 reads it from the working tree, so Claude adding or changing
+# it on its own (e.g. after the tracker guard refused a project) would authorise the next write. 0.9.10
+# reads it only from the reviewed commit origin serves; the ask stays (any dev version) so the employee
+# sees the change before it goes into a PR, where it would authorise once merged → the employee's click.
 case "${file##*/}" in   # any case: macOS / Windows disks ignore it
   .[Pp][Ll][Aa][Tt][Ff][Oo][Rr][Mm]-[Gg][Uu][Aa][Rr][Dd][Ii][Aa][Nn].[Jj][Ss][Oo][Nn])
     if [ "$(protected_change jira)" = changed ]; then
